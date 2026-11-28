@@ -12,10 +12,17 @@ RUN apt-get update && apt-get install -y \
 # Nastavime GCC 9 ako predvoleny pre C++17, ale pre CUDA nechame GCC 7
 RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-9 90 --slave /usr/bin/g++ g++ /usr/bin/g++-9
 
-# CUDA 10.2 Toolkit
-RUN wget -q https://developer.download.nvidia.com/compute/cuda/10.2/Prod/local_installers/cuda_10.2.89_440.33.01_linux.run \
-    && sh cuda_10.2.89_440.33.01_linux.run --silent --toolkit --override \
-    && rm cuda_10.2.89_440.33.01_linux.run
+# CUDA 10.2 Toolkit (extract only compiler & libraries without driver, samples & gdb)
+RUN wget -q https://developer.download.nvidia.com/compute/cuda/10.2/Prod/local_installers/cuda_10.2.89_440.33.01_linux.run -O /tmp/cuda.run \
+    && mkdir -p /tmp/cuda_ext /usr/local/cuda-10.2 \
+    && sh /tmp/cuda.run --tar xf --wildcards -C /tmp/cuda_ext \
+       '*cuda-toolkit/bin*' '*cuda-toolkit/include*' '*cuda-toolkit/lib64*' '*cuda-toolkit/nvvm*' '*cuda-toolkit/targets*' \
+    && TK_DIR=$(find /tmp/cuda_ext -type d -name "cuda-toolkit" | head -n 1) \
+    && mv "$TK_DIR"/* /usr/local/cuda-10.2/ \
+    && test -x /usr/local/cuda-10.2/bin/nvcc \
+    && ln -s /usr/local/cuda-10.2 /usr/local/cuda \
+    && echo "/usr/local/cuda-10.2/lib64" > /etc/ld.so.conf.d/cuda-10-2.conf && ldconfig \
+    && rm -rf /tmp/cuda.run /tmp/cuda_ext
 
 # CMake 3.28 (novsie projekty uz casto chcu > 3.24)
 RUN wget -q https://github.com/Kitware/CMake/releases/download/v3.28.3/cmake-3.28.3-linux-x86_64.sh \

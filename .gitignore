@@ -1,3 +1,6 @@
 build/
 *.tar
 *.tar.gz
+
+benchmark_results_*.md
+bench.log

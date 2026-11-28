@@ -1,29 +1,188 @@
-# Kepler (`sm_30`) CUDA 10.2 AI Inference & FP32 Flash Attention
+# Kepler CUDA AI (`sm_30` Native FlashAttention Port)
 
-Custom CUDA/C++ patches and reproducible Docker build pipeline enabling modern LLM and Diffusion inference (`llama.cpp` and `stable-diffusion.cpp`) on legacy NVIDIA Kepler (`sm_30`, Compute Capability 3.0) GPUs.
+Run modern local AI engines—**`llama.cpp`** and **`stable-diffusion.cpp`** (including multimodal DiT/FLOW models like **Qwen-Image 2.1 Turbo + Qwen3-VL 8B**)—with native CUDA acceleration on 13-year-old **NVIDIA Kepler (`sm_30`, Compute Capability 3.0)** GPUs (e.g., GeForce GT 740M, 4 GB VRAM).
 
-## Highlights
-- **Custom FP32 Shared-Memory Flash Attention (`sm_30`)**: Implemented a bank-conflict-padded (`16x129`) tiled warp-level Flash Attention kernel supporting `F32` and `F16` KV cache, Grouped-Query Attention (GQA), ALiBi slopes, and logit softcapping on GPUs lacking hardware FP16/TensorCore MMA.
-- **CUDA 10.2 / C++14 Compatibility**: Backported modern C++17 constructs and replaced `cublasGemmEx` FP32 paths with native `cublasSgemm` for legacy Kepler hardware.
-- **Verified Hardware & Memory Savings**: Tested on **NVIDIA GeForce GT 740M (4 GB VRAM, `sm_30`)** running Ubuntu 26.04 with patched `470.256.02` kernel modules:
-  - `Qwen3-4B (Q6_K)`, `-ngl 20`, `-c 2048` (FA off): `2415 MiB` VRAM
-  - `Qwen3-4B (Q6_K)`, `-ngl 20`, `-c 4096` (**FP32 FA on**): **`2406 MiB` VRAM** (2× context length with lower VRAM footprint)
+---
+
+## Overview
+
+Modern GGML-based inference engines target Turing/Ampere and newer GPUs with hardware Tensor Cores (`mma` instructions). Official NVIDIA support for Kepler (`sm_30`) ended with **CUDA 10.2**, leaving legacy GPUs either completely unsupported or forced onto slow CPU fallbacks.
+
+This repository provides a reproducible **multi-stage Docker build system** and a set of **C++/CUDA patches** that bring native `sm_30` GPU execution—including a custom **warp-shuffle FP32 FlashAttention kernel**—to modern Linux distributions (tested on Ubuntu 26.04) with only an NVIDIA host driver installed.
+
+---
 
 ## Prerequisites
-- Host system with NVIDIA Legacy Driver **470.xx** (`470.256.02`) and `nvidia-container-toolkit`.
-  - For modern Linux kernels (6.10 – 7.x, e.g. Ubuntu 24.04/26.04), apply the community DKMS patches from Arch AUR [`nvidia-470xx-utils`](https://archlinux.org).
 
-## Quick Start
-```bash
-# 1. Build the CUDA 10.2 + GCC 7/9 container image
-./build.sh base
+* **Host Driver:** Linux system with NVIDIA Legacy Driver **470.xx** (`470.256.02`) and `nvidia-container-toolkit` (`--runtime=nvidia`).
+  * For modern Linux kernels (6.10 – 7.x, e.g., Ubuntu 24.04 / 26.04), apply the community DKMS kernel patches from Arch AUR [`nvidia-470xx-utils`](https://archlinux.org).
+* **Docker:** Docker Engine with NVIDIA Container Runtime configured.
 
-# 2. Clone, patch, and compile llama-cli for sm_30 with FP32 Flash Attention
-./build.sh llama
-```
+---
+
+## Key Engineering Highlights
+
+1. **Isolated Multi-Stage Docker Pipeline:**
+   * **Builder (`kepler-cuda-base:10.2`):** Ubuntu 18.04 + CUDA Toolkit 10.2 (stream-extracted without samples/driver bloat) + GCC 7/9 + CMake 3.28.
+   * **Minimal Runtime Images (`kepler-llama:fa`, `kepler-sd:fa`):** Lightweight runtime containers (~368–527 MB) bundling only the compiled binaries and required CUDA 10.2 shared libraries (`libcudart`, `libcublas`), keeping the host OS completely clean.
+2. **CUDA 14 / C++14 Build Compatibility:**
+   * Backports C++17 constructs to CUDA 14 / C++14 across `stable-diffusion.cpp`, `llama.cpp`, `ggml`, and `cutlass`, replacing `cublasGemmEx` FP32 paths with native `cublasSgemm`, targeting `-DCMAKE_CUDA_ARCHITECTURES=30`, and excluding incompatible template instantiations.
+3. **Custom Native `sm_30` FlashAttention Kernel (`fattn.cu`):**
+   * Replaces the unsupported `GGML_OP_FLASH_ATTN_EXT` stub with a bank-conflict-padded (`16x129`) tiled warp-level CUDA kernel built for `sm_30` without Tensor Cores.
+   * Uses **warp-level shuffle intrinsics** (`__shfl_xor_sync`) and **FP32 Online Softmax**, supporting Grouped-Query Attention (GQA), ALiBi slopes, and logit softcapping.
+   * Implements **Shared-Memory Tiling** (`TILE_KV=16`) for `head_dim <= 128`, plus a register-based fallback up to `head_dim <= 256`, with full 4D tensor striding (`nb0..nb3`) required by sliced/non-contiguous tensors in modern DiT architectures.
+4. **Precision & Overflow Handling (`FP32` Compute):**
+   * **`stable-diffusion.cpp`:** Keeps Key and Value (K/V) tensors in **FP32** on backends without hardware MMA (`!sd_backend_supports_cuda_mma`) and clamps outputs to `±65504`, preventing half-precision activation overflows in Qwen-Image 2.1 while maintaining O(N) memory complexity.
+   * **`llama.cpp`:** Keeps the KV cache in **FP16** by default to conserve scarce 4 GB VRAM, converting to **FP32** on the fly inside the attention kernel for stable accumulation (optional `-ctk f32 -ctv f32` is also supported).
+
+---
+
+## Benchmarks (Acer Aspire V3-771G — GT 740M 4 GB + Core i7-3632QM)
+
+Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVIDIA GeForce GT 740M (GK107 Kepler `sm_30`, 384 CUDA cores, 128-bit 4039 MiB DDR3 VRAM, PCIe 3.0)**, **Intel Core i7-3632QM (4c/8t Ivy Bridge @ 2.20 GHz)**, and **16 GB dual-channel DDR3 RAM**:
+
+### 1. Multimodal Image Diffusion (`sd-cli` — Qwen-Image 2.1 Turbo + Qwen3-VL 8B)
+
+| Resolution | Steps | Precision / Offload Setup | Speed | Total Time | Peak VRAM |
+| :--- | :---: | :--- | :---: | :---: | :---: |
+| `160x256` (2× `512` refs) | 8 (Turbo) | FP32 FA ON, `--offload-to-cpu`, VLM/VAE on CPU | ~29.5 s/it | 341 s (~5.7 min) | **3452 MiB** / 4039 MiB |
+
+### 2. LLM Inference (`llama-bench` — `9fba51d2c`)
+
+#### A. Full GPU Offload (`Qwen3.5-4B-Q4_K_M`, 2.54 GiB, `-ngl 99`): FlashAttention OFF vs. ON
+
+| Test | FlashAttention OFF (`-fa 0`) | FP32 FlashAttention ON (`-fa 1`) | Notes |
+| :--- | :---: | :---: | :--- |
+| **Prompt Processing (`pp512`)** | **29.81 t/s** | 26.84 t/s | `cuBLAS` GEMM vs. warp-shuffle kernel |
+| **Prompt Processing (`pp2048`)** | **29.21 t/s** | 19.23 t/s | `FA ON` avoids quadratic VRAM growth |
+| **Token Generation (`tg128`)** | 1.60 t/s | 1.60 t/s | Latency-bound on `sm_30` (no `DP4A` / CUDA Graphs) |
+| **Peak VRAM (`-c 4096`)** | 3118 MiB | **3012 MiB** | **Saves 106 MiB VRAM** at 4K context |
+
+#### B. CPU (`-ngl 0`) vs. Hybrid GPU Offload (`-fa 1`)
+
+| Model | Size | Mode | `pp512` (Prefill) | `tg128` (Generation) |
+| :--- | :---: | :--- | :---: | :---: |
+| **Qwen3.5-4B (`Q6_K`)** | 3.27 GiB | CPU Only (`-ngl 0`) | 27.37 t/s | **4.03 t/s** |
+| **Qwen3.5-4B (`Q6_K`)** | 3.27 GiB | Hybrid GPU (`-ngl 24`) | **27.68 t/s** | 1.62 t/s |
+| **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | CPU Only (`-ngl 0`) | 6.74 t/s | **3.25 t/s** |
+| **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | Hybrid GPU (`-ngl 20`) | **6.76 t/s** | 1.27 t/s |
+
+> **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions and hardware CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`), adding per-token dequantization and kernel-launch overhead at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impractical or impossible on legacy CPUs.
+
+---
 
 ## Repository Structure
-- `docker/Dockerfile.base` — Ubuntu 18.04 + GCC 7/9 + CUDA 10.2 + CMake 3.28 builder image
-- `patches/llama/` — `llama.cpp` (`9fba51d2c`) Kepler `sm_30` & FP32 Flash Attention patches
-- `patches/sd/` — `stable-diffusion.cpp` (`0f8a467`) & `ggml-cuda` FP32 Flash Attention patches
-- `build.sh` — Automated build helper
+
+```text
+.
+├── build.sh                  # Automated build helper for base, llama, and sd images
+├── benchmark.sh              # Reproducible benchmark suite for llama-bench & VRAM tracking
+├── docker/
+│   ├── Dockerfile.base       # Ubuntu 18.04 + GCC 7/9 + CUDA 10.2 + CMake 3.28 builder image
+│   ├── Dockerfile.llama      # Minimal runtime image for llama-cli, llama-bench & llama-server
+│   └── Dockerfile.sd         # Minimal runtime image for sd-cli
+└── patches/
+    ├── llama/                # llama.cpp (9fba51d2c) sm_30 CUDA 10.2 & FP32 FlashAttention patches
+    └── sd/                   # stable-diffusion.cpp (0f8a467) & ggml-cuda FP32 FlashAttention patches
+```
+
+---
+
+## Building the Docker Images
+
+```bash
+# Build all images (base -> llama -> sd)
+./build.sh all
+
+# Or build individual targets:
+./build.sh base
+./build.sh llama
+./build.sh sd
+```
+
+---
+
+## Usage Examples
+
+### 1. Multimodal Image Editing (`sd-cli` with Qwen-Image 2.1 + Qwen3-VL 8B)
+
+Fits an 8B Vision-Language encoder alongside a 4B diffusion model into **4 GB of VRAM** (~3.45 GB peak usage on GT 740M) by streaming diffusion layers dynamically (`--offload-to-cpu`) and keeping the VLM/VAE in system RAM:
+
+```bash
+docker run --rm -it --runtime=nvidia \
+  -v /path/to/models:/models \
+  kepler-sd:fa \
+  --diffusion-model /models/qwen-image-2.1-turbo-Q4_K_M.gguf \
+  --llm /models/Qwen3VL-8B-Instruct-Q4_K_S.gguf \
+  --vae /models/qwen_image_2.1_vae_bf16.safetensors \
+  --llm_vision /models/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf \
+  -r /models/room_512x288.png \
+  -r /models/armchair_512x512.png \
+  -p "Place the armchair from Image 2 into the foreground of the room from Image 1, matching the perspective, scale, natural daylight and realistic shadows on the wooden floor." \
+  --flash-attn diffusion=on,te=off,vae=off \
+  --sigmas qwen-image-2.1-turbo \
+  --steps 4 \
+  --cfg-scale 1.0 \
+  --sampling-method euler \
+  --seed 123 \
+  --offload-to-cpu \
+  --clip-on-cpu --backend vae=cpu \
+  -W 512 -H 288 \
+  -o /models/output.png
+```
+
+### 2. LLM Inference (`llama-cli`, `llama-server` & `llama-bench`)
+
+#### Interactive CLI (`llama-cli`)
+```bash
+docker run --rm -it --runtime=nvidia \
+  -v /path/to/models:/models \
+  --entrypoint llama-cli \
+  kepler-llama:fa \
+  -m /models/Qwen3.5-4B-Q4_K_M.gguf \
+  -ngl 99 \
+  -c 4096 \
+  -fa on \
+  -p "Explain how warp-level shuffle intrinsics work in CUDA." \
+  -n 256
+```
+
+#### OpenAI-Compatible API Server (`llama-server`)
+```bash
+docker run --rm -d --runtime=nvidia \
+  -p 8080:8080 \
+  -v /path/to/models:/models \
+  --entrypoint llama-server \
+  kepler-llama:fa \
+  -m /models/Qwen3.5-4B-Q4_K_M.gguf \
+  --host 0.0.0.0 \
+  --port 8080 \
+  -ngl 99 \
+  -c 8192 \
+  -fa on
+```
+
+---
+
+## Practical Tips & Known Limitations
+
+* **Reference Image Dimensions (`-r`):** Always resize or pad reference images to dimensions **divisible by 32** (e.g., `512x288`, `512x512`). Odd resolutions can cause tensor shape mismatches in the Qwen3-VL / VAE pipeline.
+* **No Hardware FP16 / Tensor Cores:** `GGML_CUDA_F16` is intentionally disabled (`OFF`) because emulated FP16 is slower than native FP32 on Kepler `sm_30`. Models quantized in FP8 or INT8 tensorwise formats will fall back to F16/F32 conversion at load time.
+* **No CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`):** Disabled due to CUDA 10.2 compatibility and CPU-offload layer streaming.
+* **When to Enable FlashAttention (`-fa`):**
+  * **`sd-cli` (Diffusion / DiT):** Always keep `--flash-attn diffusion=on` enabled—required to fit Qwen-Image 2.1 inside 4 GB VRAM.
+  * **`llama.cpp`:** Use `-fa on` when maximizing context length (`-c 4096+`) within 4 GB VRAM; use `-fa off` for maximum prompt-processing throughput on shorter contexts. For pure CPU inference on 4-core Ivy Bridge CPUs (like the i7-3632QM), pinning `-t 4` (physical cores) typically outperforms 8-thread Hyper-Threading on memory-bound token generation.
+* **Supported Image Formats (`sd-cli`):** WebP and WebM support is disabled at compile time (`-DSD_WEBP=OFF -DSD_WEBM=OFF`); use standard **PNG** or **JPEG** inputs.
+
+---
+
+## Acknowledgments
+
+* Kernel design, CMake backporting, Docker pipeline optimization, and documentation were developed in collaboration with **Google Gemini**.
+
+---
+
+## License
+
+The patches, Dockerfiles, and build scripts in this repository are licensed under the [MIT License](LICENSE). Upstream projects (`llama.cpp` and `stable-diffusion.cpp`) remain subject to their respective MIT licenses.
+
