@@ -1,0 +1,32 @@
+FROM ubuntu:18.04
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y \
+    software-properties-common \
+    && add-apt-repository -y ppa:ubuntu-toolchain-r/test \
+    && apt-get update && apt-get install -y \
+    build-essential gcc-7 g++-7 gcc-9 g++-9 \
+    git wget ca-certificates libcurl4-openssl-dev libxml2 ccache \
+    && rm -rf /var/lib/apt/lists/*
+
+# Nastavime GCC 9 ako predvoleny pre C++17, ale pre CUDA nechame GCC 7
+RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-9 90 --slave /usr/bin/g++ g++ /usr/bin/g++-9
+
+# CUDA 10.2 Toolkit
+RUN wget -q https://developer.download.nvidia.com/compute/cuda/10.2/Prod/local_installers/cuda_10.2.89_440.33.01_linux.run \
+    && sh cuda_10.2.89_440.33.01_linux.run --silent --toolkit --override \
+    && rm cuda_10.2.89_440.33.01_linux.run
+
+# CMake 3.28 (novsie projekty uz casto chcu > 3.24)
+RUN wget -q https://github.com/Kitware/CMake/releases/download/v3.28.3/cmake-3.28.3-linux-x86_64.sh \
+    && sh cmake-3.28.3-linux-x86_64.sh --prefix=/usr/local --skip-license \
+    && rm cmake-3.28.3-linux-x86_64.sh
+
+ENV CUDA_HOME=/usr/local/cuda-10.2
+ENV PATH="/usr/local/cuda-10.2/bin:${PATH}"
+ENV LD_LIBRARY_PATH=/usr/local/cuda-10.2/lib64
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+WORKDIR /workspace
+

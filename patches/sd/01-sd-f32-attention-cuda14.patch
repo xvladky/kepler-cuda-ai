@@ -1,0 +1,85 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 98ec75f..b8c14eb 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -374,8 +374,8 @@ if (SD_CUDA)
+         endif()
+         enable_language(CUDA)
+         set_target_properties(${SD_LIB} PROPERTIES
+-            CUDA_STANDARD 17
+-            CUDA_STANDARD_REQUIRED ON
++            CUDA_STANDARD 14
++            CUDA_STANDARD_REQUIRED OFF
+             CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}")
+         if (SD_CUDA_CUTLASS_PATH)
+             target_sources(${SD_LIB} PRIVATE src/core/cuda/cute_attention.cu src/core/cuda/i8_projection.cu src/core/cuda/i8_gated_residual.cu src/core/cuda/i8_gemm.cu src/core/cuda/bf16_gemm.cu)
+diff --git a/ggml b/ggml
+--- a/ggml
++++ b/ggml
+@@ -1 +1 @@
+-Subproject commit d803c238f67915fb825a9aa4df27b99356d51597
++Subproject commit d803c238f67915fb825a9aa4df27b99356d51597-dirty
+diff --git a/src/core/cuda/CMakeLists.txt b/src/core/cuda/CMakeLists.txt
+index e2dd3f9..fd07c0a 100644
+--- a/src/core/cuda/CMakeLists.txt
++++ b/src/core/cuda/CMakeLists.txt
+@@ -38,7 +38,7 @@ if(SD_CUDA)
+         set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/registration_cuda.cu" APPEND PROPERTY COMPILE_DEFINITIONS SD_CUDA_CUTE_ATTENTION)
+         set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/int8_cuda.cu" APPEND PROPERTY INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/core/cuda")
+     endif()
+-    set_target_properties(${SD_CUDA_TARGET} PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
++    set_target_properties(${SD_CUDA_TARGET} PROPERTIES CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED OFF)
+     target_link_libraries(${SD_CUDA_TARGET} PRIVATE CUDA::cudart CUDA::cublas)
+     target_link_libraries(${SD_LIB} PRIVATE CUDA::cudart CUDA::cublas)
+ endif()
+diff --git a/src/core/ggml_extend.cpp b/src/core/ggml_extend.cpp
+index 52d9cfc..116661b 100644
+--- a/src/core/ggml_extend.cpp
++++ b/src/core/ggml_extend.cpp
+@@ -658,20 +658,34 @@ ggml_tensor* ggml_ext_attention_ext(GGMLRunnerContext* runner_ctx,
+             k_in = ggml_pad(ctx, k_in, static_cast<int>(64 - d_head), 0, 0, 0);
+             v_in = ggml_pad(ctx, v_in, static_cast<int>(64 - d_head), 0, 0, 0);
+         }
++        const bool use_f32_fa = !sd_backend_supports_cuda_mma(backend) && !sd_backend_is_cpu(backend);
+         if (kv_scale != 1.0f) {
+             k_in = ggml_ext_scale(runner_ctx, k_in, kv_scale);
+         }
+-        k_in = ggml_cast(ctx, k_in, GGML_TYPE_F16);
++        if (use_f32_fa) {
++            if (k_in->type != GGML_TYPE_F32) {
++                k_in = ggml_cast(ctx, k_in, GGML_TYPE_F32);
++            }
++        } else {
++            k_in = ggml_cast(ctx, k_in, GGML_TYPE_F16);
++        }
+ 
+         if (kv_scale != 1.0f) {
+             v_in = ggml_ext_scale(runner_ctx, v_in, kv_scale);
+         }
+-        v_in       = ggml_permute(ctx, v_in, 0, 2, 1, 3);
+-        auto v_f16 = ggml_cast(ctx, v_in, GGML_TYPE_F16);
+-        if (!ggml_backend_supports_op(backend, v_f16)) {
+-            v_f16 = ggml_cast(ctx, ggml_ext_cont(runner_ctx, v_in), GGML_TYPE_F16);
++        v_in = ggml_permute(ctx, v_in, 0, 2, 1, 3);
++        if (use_f32_fa) {
++            v_in = ggml_ext_cont(runner_ctx, v_in);
++            if (v_in->type != GGML_TYPE_F32) {
++                v_in = ggml_cast(ctx, v_in, GGML_TYPE_F32);
++            }
++        } else {
++            auto v_f16 = ggml_cast(ctx, v_in, GGML_TYPE_F16);
++            if (!ggml_backend_supports_op(backend, v_f16)) {
++                v_f16 = ggml_cast(ctx, ggml_ext_cont(runner_ctx, v_in), GGML_TYPE_F16);
++            }
++            v_in = v_f16;
+         }
+-        v_in = v_f16;
+         v_in = ggml_reshape_3d(ctx, v_in, v_in->ne[0], L_k, n_kv_head * N);
+ 
+         if (mask_in != nullptr) {
+diff --git a/thirdparty/cutlass b/thirdparty/cutlass
+--- a/thirdparty/cutlass
++++ b/thirdparty/cutlass
+@@ -1 +1 @@
+-Subproject commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e
++Subproject commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e-dirty
