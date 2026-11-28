@@ -1,0 +1,49 @@
+# Stage 1: Build llama.cpp with CUDA 10.2 and FP32 Flash Attention for sm_30
+FROM kepler-cuda-base:10.2 AS builder
+
+WORKDIR /src
+RUN git clone https://github.com/ggml-org/llama.cpp . && \
+    git -c advice.detachedHead=false checkout 9fba51d2c
+
+COPY patches/llama/ /patches/
+RUN git apply --whitespace=nowarn /patches/01-llama-sm30-cuda102.patch && \
+    git apply --whitespace=nowarn /patches/02-llama-sm30-fattn-fp32.patch && \
+    git apply --whitespace=nowarn /patches/03-cmake-exclude-legacy-fattn.patch
+
+RUN mkdir -p build && cd build && \
+    cmake .. \
+      -DGGML_CUDA=ON \
+      -DGGML_CUDA_F16=OFF \
+      -DGGML_CUDA_FA=ON \
+      -DGGML_CUDA_GRAPHS=OFF \
+      -DCMAKE_CUDA_STANDARD=14 \
+      -DCMAKE_CUDA_STANDARD_REQUIRED=OFF \
+      -DCMAKE_CUDA_ARCHITECTURES=30 \
+      -DCMAKE_CUDA_FLAGS="-w" \
+      -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-7 \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DLLAMA_BUILD_TESTS=OFF -DLLAMA_ALL_WARNINGS=OFF -DCMAKE_CXX_FLAGS="-w" \
+      -DLLAMA_BUILD_SERVER=ON \
+      -DLLAMA_USE_PREBUILT_UI=ON && \
+    cmake --build . --target llama-cli llama-quantize -j$(nproc)
+
+# Stage 2: Minimal Ubuntu 18.04 + CUDA 10.2 Runtime Image
+FROM ubuntu:18.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgomp1 libcurl4 ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.* /usr/lib/x86_64-linux-gnu/
+COPY --from=builder /usr/local/cuda-10.2/targets/x86_64-linux/lib/libcudart.so.10.2.* /usr/local/cuda-10.2/lib64/
+COPY --from=builder /usr/lib/x86_64-linux-gnu/libcublas.so.10.2.* /usr/lib/x86_64-linux-gnu/
+COPY --from=builder /usr/lib/x86_64-linux-gnu/libcublasLt.so.10.2.* /usr/lib/x86_64-linux-gnu/
+RUN echo "/usr/local/cuda-10.2/lib64" > /etc/ld.so.conf.d/cuda-10-2.conf && ldconfig
+
+COPY --from=builder /src/build/bin/llama-cli /usr/local/bin/llama-cli
+COPY --from=builder /src/build/bin/llama-quantize /usr/local/bin/llama-quantize
+
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+ENTRYPOINT ["llama-cli"]
