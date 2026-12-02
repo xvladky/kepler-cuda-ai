@@ -1,6 +1,18 @@
+# Build artifacts & Docker image archives
 build/
 *.tar
 *.tar.gz
 
+# Local benchmark logs & raw outputs
 benchmark_results_*.md
 bench.log
+
+# Local models & temporary test images
+old/
+models/
+output*.png
+
+# Editor & OS metadata
+.DS_Store
+*.swp
+*~

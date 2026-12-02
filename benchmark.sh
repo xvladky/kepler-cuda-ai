@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODELS_DIR="/run/media/alex/SafeDisk/AI Models/bench/llama/unsloth"
+MODELS_DIR="${1:-./models}"
 OUT_FILE="benchmark_results_$(date +%Y%m%d_%H%M).md"
+
+if [ ! -d "$MODELS_DIR" ]; then
+    echo "Error: Models directory '$MODELS_DIR' not found."
+    echo "Usage: $0 /path/to/models"
+    exit 1
+fi
 
 echo "# Kepler GT 740M (sm_30, 4 GB VRAM) Benchmark Results" > "$OUT_FILE"
 echo "Date: $(date)" >> "$OUT_FILE"
@@ -18,7 +24,7 @@ measure_vram_bg() {
 }
 
 echo "==> 1. llama-bench: Qwen3.5-4B-Q4_K_M (-ngl 99, FA OFF vs FA ON)..."
-echo "## 1. Qwen3.5-4B-Q4_K_M (2.6 GB) — Full GPU Offload (-ngl 99): FA OFF vs FA ON" >> "$OUT_FILE"
+echo "## 1. Qwen3.5-4B-Q4_K_M (2.54 GiB) — Full GPU Offload (-ngl 99): FA OFF vs FA ON" >> "$OUT_FILE"
 docker run --rm --runtime=nvidia \
   -v "$MODELS_DIR":/models \
   --entrypoint llama-bench \
@@ -33,7 +39,7 @@ docker run --rm --runtime=nvidia \
 
 echo "" >> "$OUT_FILE"
 echo "==> 2. llama-bench: Qwen3.5-4B-Q6_K (-ngl 0 CPU vs -ngl 24 Hybrid)..."
-echo "## 2. Qwen3.5-4B-Q6_K (3.3 GB) — CPU (-ngl 0) vs Hybrid GPU (-ngl 24)" >> "$OUT_FILE"
+echo "## 2. Qwen3.5-4B-Q6_K (3.27 GiB) — CPU (-ngl 0) vs Hybrid GPU (-ngl 24)" >> "$OUT_FILE"
 docker run --rm --runtime=nvidia \
   -v "$MODELS_DIR":/models \
   --entrypoint llama-bench \
@@ -46,10 +52,9 @@ docker run --rm --runtime=nvidia \
   -r 3 \
   -o md >> "$OUT_FILE"
 
-# Vyberie Qwen3-8B-Q4_K_M ak je už stiahnutý (>1GB), inak Q3_K_M
-MODEL_8B="text/Qwen3-8B-Q3_K_M.gguf"
-if [ -s "$MODELS_DIR/text/Qwen3-8B-Q4_K_M.gguf" ]; then
-    MODEL_8B="text/Qwen3-8B-Q4_K_M.gguf"
+MODEL_8B="Qwen3-8B-Q3_K_M.gguf"
+if [ -s "$MODELS_DIR/Qwen3-8B-Q4_K_M.gguf" ]; then
+    MODEL_8B="Qwen3-8B-Q4_K_M.gguf"
 fi
 
 echo "" >> "$OUT_FILE"
@@ -68,7 +73,7 @@ docker run --rm --runtime=nvidia \
   -o md >> "$OUT_FILE"
 
 echo "" >> "$OUT_FILE"
-echo "==> 4. Meriam špičkovú VRAM pri kontexte 4096 (FA OFF vs FA ON)..."
+echo "==> 4. Measuring Peak VRAM at Context 4096 (FA OFF vs FA ON)..."
 echo "## 4. Peak VRAM Footprint (-c 4096, Qwen3.5-4B-Q4_K_M, -ngl 99)" >> "$OUT_FILE"
 echo "| Mode | Context | Peak VRAM (MiB) |" >> "$OUT_FILE"
 echo "| :--- | :---: | :---: |" >> "$OUT_FILE"
@@ -91,4 +96,4 @@ for fa_mode in 0 1; do
 done
 
 echo ""
-echo "HOTOVO! Výsledky sú uložené v: $OUT_FILE"
+echo "DONE! Results saved to: $OUT_FILE"

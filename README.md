@@ -15,7 +15,7 @@ This repository provides a reproducible **multi-stage Docker build system** and 
 ## Prerequisites
 
 * **Host Driver:** Linux system with NVIDIA Legacy Driver **470.xx** (`470.256.02`) and `nvidia-container-toolkit` (`--runtime=nvidia`).
-  * For modern Linux kernels (6.10 – 7.x, e.g., Ubuntu 24.04 / 26.04), apply the community DKMS kernel patches from Arch AUR [`nvidia-470xx-utils`](https://archlinux.org).
+  * For modern Linux kernels (6.10 – 7.x, e.g., Ubuntu 24.04 / 26.04), apply the community DKMS kernel patches from Arch AUR [`nvidia-470xx-utils`](https://aur.archlinux.org/packages/nvidia-470xx-dkms).
 * **Docker:** Docker Engine with NVIDIA Container Runtime configured.
 
 ---
@@ -81,6 +81,9 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 │   ├── Dockerfile.base       # Ubuntu 18.04 + GCC 7/9 + CUDA 10.2 + CMake 3.28 builder image
 │   ├── Dockerfile.llama      # Minimal runtime image for llama-cli, llama-bench & llama-server
 │   └── Dockerfile.sd         # Minimal runtime image for sd-cli
+├── docs/
+│   ├── SD_TUNING_KEPLER.md   # Deep-dive tuning guide for DiT models on 4 GB sm_30 GPUs
+│   └── TROUBLESHOOTING.md    # Fixing NVRM: Xid 8 GPU watchdog timeouts & Optimus isolation
 └── patches/
     ├── llama/                # llama.cpp (9fba51d2c) sm_30 CUDA 10.2 & FP32 FlashAttention patches
     └── sd/                   # stable-diffusion.cpp (0f8a467) & ggml-cuda FP32 FlashAttention patches
@@ -106,7 +109,7 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 
 ### 1. Multimodal Image Editing (`sd-cli` with Qwen-Image 2.1 + Qwen3-VL 8B)
 
-Fits an 8B Vision-Language encoder alongside a 4B diffusion model into **4 GB of VRAM** (~3.45 GB peak usage on GT 740M) by streaming diffusion layers dynamically (`--offload-to-cpu`) and keeping the VLM/VAE in system RAM:
+Fits an 8B Vision-Language encoder alongside a 4B diffusion model into **4 GB of VRAM** (~3.45 GB peak usage on GT 740M) by streaming diffusion layers dynamically (`--offload-to-cpu`) and keeping the VLM/VAE in system RAM *(note: the VAE file is also commonly distributed as `wan_vae_bf16.safetensors`)*:
 
 ```bash
 docker run --rm -it --runtime=nvidia \
@@ -130,6 +133,8 @@ docker run --rm -it --runtime=nvidia \
   -W 512 -H 288 \
   -o /models/output.png
 ```
+
+For advanced memory flags (`--vae-tiling`, `qwen_image_2_1_prefix_cache_type=f32`) and performance optimization, see [Tuning `stable-diffusion.cpp` for Kepler `sm_30`](docs/SD_TUNING_KEPLER.md).
 
 ### 2. LLM Inference (`llama-cli`, `llama-server` & `llama-bench`)
 
@@ -166,6 +171,7 @@ docker run --rm -d --runtime=nvidia \
 
 ## Practical Tips & Known Limitations
 
+* **Preventing `NVRM: Xid 8` GPU Watchdog Crashes:** Long-running `sm_30` kernels without Tensor Cores can trigger driver timeouts if Xorg attaches to the GPU. See [Troubleshooting `Xid 8` & Watchdog Timeouts](docs/TROUBLESHOOTING.md) to isolate the GPU for headless compute and increase `RmWatchDogTimeout`.
 * **Reference Image Dimensions (`-r`):** Always resize or pad reference images to dimensions **divisible by 32** (e.g., `512x288`, `512x512`). Odd resolutions can cause tensor shape mismatches in the Qwen3-VL / VAE pipeline.
 * **No Hardware FP16 / Tensor Cores:** `GGML_CUDA_F16` is intentionally disabled (`OFF`) because emulated FP16 is slower than native FP32 on Kepler `sm_30`. Models quantized in FP8 or INT8 tensorwise formats will fall back to F16/F32 conversion at load time.
 * **No CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`):** Disabled due to CUDA 10.2 compatibility and CPU-offload layer streaming.
@@ -185,4 +191,3 @@ docker run --rm -d --runtime=nvidia \
 ## License
 
 The patches, Dockerfiles, and build scripts in this repository are licensed under the [MIT License](LICENSE). Upstream projects (`llama.cpp` and `stable-diffusion.cpp`) remain subject to their respective MIT licenses.
-
