@@ -182,6 +182,14 @@ docker run --rm -d --runtime=nvidia \
 
 ---
 
+## Project Status & B2B Inquiries
+
+This repository is published as a **feature-complete reference implementation** ("as-is"). To keep focus on new R&D projects across other technical domains, **GitHub Issues and free community support are disabled**—the provided patches, Dockerfiles, and documentation are self-contained for experienced engineers.
+
+* **B2B Consulting & Custom Engineering:** Available for commercial consulting, custom R&D, and contract engineering (including low-level CUDA/C++ optimization, constrained-hardware AI inference, and systems engineering). For business inquiries, reach out via the contact details on my [GitHub profile](https://github.com/xvladky/).
+
+---
+
 ## Acknowledgments
 
 * Kernel design, CMake backporting, Docker pipeline optimization, and documentation were developed in collaboration with **Google Gemini**.
