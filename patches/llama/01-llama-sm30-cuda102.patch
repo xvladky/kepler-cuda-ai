@@ -3583,7 +3583,7 @@ index ae2374cbc..a37762b8c 100644
      // the warp is split into cols_per_warp segments of lanes_per_col lanes; each segment owns
      // one state column and reduces within itself
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 4950b9ea7..329553a6e 100644
+index 4950b9ea7..eec5a7524 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -79,7 +79,6 @@
@@ -3656,7 +3656,7 @@ index 4950b9ea7..329553a6e 100644
 +    static const cublasComputeType_t compute_type = CUBLAS_COMPUTE_16F;
 +    static const cudaDataType_t data_type = CUDA_R_16F;
 +    static const ggml_type ggml_type_val = GGML_TYPE_F16;
-+    
++
 +    static const void* get_alpha() { static const half val = __float2half(1.0f); return &val; }
 +    static const void* get_beta() { static const half val = __float2half(0.0f); return &val; }
 +    static auto convert(ggml_type src_type) { return ggml_get_to_fp16_cuda(src_type); }
@@ -3664,7 +3664,7 @@ index 4950b9ea7..329553a6e 100644
  };
  
  template<ggml_type compute_type>
-@@ -1985,15 +1983,35 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+@@ -1985,15 +1983,25 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
  
          // there is no broadcast and src0, src1 are contiguous across dims 2, 3
          // use cublasGemmStridedBatchedEx
@@ -3686,15 +3686,6 @@ index 4950b9ea7..329553a6e 100644
 +                    (const float *) beta,  (float       *)  dst_ptr, ldc, ne1*ldc,
 +                    ne12*ne13));
 +        } else {
-+            if (compute_type == GGML_TYPE_F32) {
-+            CUBLAS_CHECK(
-+            cublasSgemmStridedBatched(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
-+                    ne01, ne11, ne10,
-+                    (const float *) alpha, (const float *) src0_ptr, s01, sma,
-+                                           (const float *) src1_ptr, s11, smb,
-+                    (const float *) beta,  (float       *)  dst_ptr, ldc, ne1*ldc,
-+                    ne12*ne13));
-+        } else {
 +            CUBLAS_CHECK(
 +            cublasGemmStridedBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
 +                    ne01, ne11, ne10,
@@ -3705,11 +3696,10 @@ index 4950b9ea7..329553a6e 100644
 +                    cu_compute_type,
 +                    CUBLAS_GEMM_DEFAULT_TENSOR_OP));
 +        }
-+        }
      } else {
          // use cublasGemmBatchedEx
          const int64_t ne23 = ne12*ne13;
-@@ -2023,15 +2041,35 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+@@ -2023,15 +2031,25 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
  
          CUDA_CHECK(cudaGetLastError());
  
@@ -3731,15 +3721,6 @@ index 4950b9ea7..329553a6e 100644
 +                    (const float *) beta,  (      float **) (ptrs_dst.get() + 0*ne23), ldc,
 +                    ne23));
 +        } else {
-+            if (compute_type == GGML_TYPE_F32) {
-+            CUBLAS_CHECK(
-+            cublasSgemmBatched(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
-+                    ne01, ne11, ne10,
-+                    (const float *) alpha, (const float **) (ptrs_src.get() + 0*ne23), s01,
-+                                           (const float **) (ptrs_src.get() + 1*ne23), s11,
-+                    (const float *) beta,  (      float **) (ptrs_dst.get() + 0*ne23), ldc,
-+                    ne23));
-+        } else {
 +            CUBLAS_CHECK(
 +            cublasGemmBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
 +                    ne01, ne11, ne10,
@@ -3750,11 +3731,10 @@ index 4950b9ea7..329553a6e 100644
 +                    cu_compute_type,
 +                    CUBLAS_GEMM_DEFAULT_TENSOR_OP));
 +        }
-+        }
      }
  
      // Convert output back to F32 if needed
-@@ -2209,7 +2247,7 @@ static bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
+@@ -2209,7 +2227,7 @@ static bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
          return false;
      }
  
@@ -3763,7 +3743,7 @@ index 4950b9ea7..329553a6e 100644
          return false;
      }
  
-@@ -2372,6 +2410,10 @@ static const ggml_tensor * ggml_cuda_get_mul_mat_id_scale(const ggml_tensor * re
+@@ -2372,6 +2390,10 @@ static const ggml_tensor * ggml_cuda_get_mul_mat_id_scale(const ggml_tensor * re
  
  // Buffer- and batch-size independent, so graph_optimize produces the same graph topology for every ubatch size (see #29986).
  // up_scale/gate_scale: the MUL nodes that apply the NVFP4 weight scales (per tensor or per expert) between the MUL_MATs and the GLU.
@@ -3774,7 +3754,7 @@ index 4950b9ea7..329553a6e 100644
  static bool ggml_cuda_mul_mat_q_fusion_matches(const ggml_tensor * up, const ggml_tensor * gate, const ggml_tensor * glu, const int device,
          const ggml_tensor * up_scale = nullptr, const ggml_tensor * gate_scale = nullptr) {
      const ggml_tensor * x_up = up->src[0];
-@@ -3635,7 +3677,7 @@ static const struct {
+@@ -3635,7 +3657,7 @@ static const struct {
  };
  
  static bool ggml_cuda_topk_moe_group_fusion(const struct ggml_cgraph * cgraph, int node_idx, const ggml_tensor * selection, ggml_cuda_topk_moe_args & args) {
@@ -3783,7 +3763,7 @@ index 4950b9ea7..329553a6e 100644
      if (node_idx + n_ops > cgraph->n_nodes) {
          return false;
      }
-@@ -3724,7 +3766,7 @@ static bool ggml_cuda_topk_moe_fusion(const struct ggml_cgraph * cgraph, int nod
+@@ -3724,7 +3746,7 @@ static bool ggml_cuda_topk_moe_fusion(const struct ggml_cgraph * cgraph, int nod
          }
  
          if (ggml_cuda_topk_moe_group_fusion(cgraph, node_idx, selection, args)) {
@@ -3792,7 +3772,7 @@ index 4950b9ea7..329553a6e 100644
              selection = nodes[node_idx - 1];
          }
  
-@@ -5200,7 +5242,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5200,7 +5222,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
  
              for (int i = 1; i <= concurrent_event->n_streams; ++i) {
                  cudaStream_t stream = cuda_ctx->stream(cuda_ctx->device, i);
@@ -3801,7 +3781,7 @@ index 4950b9ea7..329553a6e 100644
              }
          }
      };
-@@ -5213,7 +5255,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5213,7 +5235,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
  
              if (stream_ctx.concurrent_events.size() > 0) {
                  should_launch_concurrent_events = true;
@@ -3810,7 +3790,7 @@ index 4950b9ea7..329553a6e 100644
                      should_launch_concurrent_events = should_launch_concurrent_events && event.is_valid();
                  }
              }
-@@ -5227,7 +5269,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5227,7 +5249,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                      node_to_idx[cgraph->nodes[i]] = i;
                  }
  
@@ -3819,7 +3799,7 @@ index 4950b9ea7..329553a6e 100644
                      // Find positions of all nodes from this event in the current graph
                      std::vector<int> positions;
                      positions.reserve(event.original_order.size());
-@@ -5293,7 +5335,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5293,7 +5315,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                              // Wait on join events of forked streams in the main stream
                              CUDA_CHECK(cudaEventRecord(concurrent_event->join_events[i - 1],
                                                         cuda_ctx->stream(cuda_ctx->device, i)));
@@ -3828,7 +3808,7 @@ index 4950b9ea7..329553a6e 100644
                          }
  
                          is_concurrent_event_active = false;
-@@ -5740,7 +5782,7 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -5740,7 +5762,7 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
      // store {fork_idx, join_idx}
      std::vector<std::pair<int, int>> concurrent_node_ranges;
  
@@ -3837,7 +3817,7 @@ index 4950b9ea7..329553a6e 100644
          if (count >= min_fan_out && count <= max_fan_out) {
              const int root_node_idx = node_indices[root_node];
  
-@@ -5751,7 +5793,7 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -5751,7 +5773,7 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
              }
  
              bool is_part_of_event = false;
@@ -4598,18 +4578,17 @@ index b7939243b..9d9b26857 100644
 +    return false;
  }
 diff --git a/ggml/src/ggml-cuda/mma.cuh b/ggml/src/ggml-cuda/mma.cuh
-index 325cb9306..cdd6038e6 100644
+index 325cb9306..a24151ebe 100644
 --- a/ggml/src/ggml-cuda/mma.cuh
 +++ b/ggml/src/ggml-cuda/mma.cuh
-@@ -1,4 +1,7 @@
+@@ -1,4 +1,6 @@
  #pragma once
 +#define KEPLER_MMA_GUARD
 +#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
-+#pragma once
  // This file contains primitives that expose the tensor core PTX instructions for CUDA code.
  // The primitives can be used in a similar way as the nvcuda::wmma interface but with a well-defined memory layout.
  // The documentation for the PTX instructions can be found under:
-@@ -108,7 +111,7 @@ namespace ggml_cuda_mma {
+@@ -108,7 +110,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / 64;
          T x[ne] = {0};
  
@@ -4618,7 +4597,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 16 && J ==  8) return true;
              if (I == 32 && J ==  4) return true;
              if (I == 16 && J == 16) return true;
-@@ -153,7 +156,7 @@ namespace ggml_cuda_mma {
+@@ -153,7 +155,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / 32;
          T x[ne] = {0};
  
@@ -4627,7 +4606,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 32 && J ==  8) return true;
              return false;
          }
-@@ -183,7 +186,7 @@ namespace ggml_cuda_mma {
+@@ -183,7 +185,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / 32;
          T x[ne] = {0};
  
@@ -4636,7 +4615,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 16 && J == 16) return true;
              if (I == 16 && J == 8) return true;
              if (I == 16 && J == 4) return true;
-@@ -202,7 +205,7 @@ namespace ggml_cuda_mma {
+@@ -202,7 +204,7 @@ namespace ggml_cuda_mma {
          static __device__ __forceinline__ int get_j(const int l) {
              if constexpr (I == 16 && J == 16) {
  #if defined(AMD_WMMA_256B_AVAILABLE)
@@ -4645,7 +4624,7 @@ index 325cb9306..cdd6038e6 100644
                      // matrix C
                      return 2 * l + (threadIdx.x / 16);
                  } else {
-@@ -227,7 +230,7 @@ namespace ggml_cuda_mma {
+@@ -227,7 +229,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / 32;
          T x[ne] = {0};
  
@@ -4654,7 +4633,7 @@ index 325cb9306..cdd6038e6 100644
              if (I ==  8 && J ==  4) return true;
              if (I ==  8 && J ==  8) return true;
              if (I == 16 && J ==  8) return true;
-@@ -282,7 +285,7 @@ namespace ggml_cuda_mma {
+@@ -282,7 +284,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / WARP_SIZE;
          half2 x[ne] = {{0.0f, 0.0f}};
  
@@ -4663,7 +4642,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 32 && J ==  4) return true;
              return false;
          }
-@@ -312,7 +315,7 @@ namespace ggml_cuda_mma {
+@@ -312,7 +314,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / 32;
          half2 x[ne] = {{0.0f, 0.0f}};
  
@@ -4672,7 +4651,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 16 && J ==  8) return true;
              if (I == 16 && J == 16) return true;
              if (I == 32 && J ==  8) return true;
-@@ -352,7 +355,7 @@ namespace ggml_cuda_mma {
+@@ -352,7 +354,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / 64;
          half2 x[ne] = {{0.0f, 0.0f}};
  
@@ -4681,7 +4660,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 16 && J ==  8) return true;
              if (I == 16 && J == 16) return true;
              if (I == 32 && J ==  8) return true;
-@@ -388,7 +391,7 @@ namespace ggml_cuda_mma {
+@@ -388,7 +390,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / WARP_SIZE;
          half2 x[ne] = {{0.0f, 0.0f}};
  
@@ -4690,7 +4669,7 @@ index 325cb9306..cdd6038e6 100644
              if (I ==  8 && J ==  4) return true;
              if (I ==  8 && J ==  8) return true;
              if (I == 16 && J ==  8) return true;
-@@ -439,7 +442,7 @@ namespace ggml_cuda_mma {
+@@ -439,7 +441,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = tile<I_, J_, half2, DATA_LAYOUT_I_MAJOR>::ne;
          nv_bfloat162 x[ne] = {{0.0f, 0.0f}};
  
@@ -4699,7 +4678,7 @@ index 325cb9306..cdd6038e6 100644
              return tile<I_, J_, half2, DATA_LAYOUT_I_MAJOR>::supported();
          }
  
-@@ -454,7 +457,7 @@ namespace ggml_cuda_mma {
+@@ -454,7 +456,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = tile<I_, J_, half2, DATA_LAYOUT_I_MAJOR>::ne;
          nv_bfloat162 x[ne] = {{0.0f, 0.0f}};
  
@@ -4708,7 +4687,7 @@ index 325cb9306..cdd6038e6 100644
              return tile<I_, J_, half2, DATA_LAYOUT_I_MAJOR>::supported();
          }
  
-@@ -469,7 +472,7 @@ namespace ggml_cuda_mma {
+@@ -469,7 +471,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = I * J / WARP_SIZE;
          nv_bfloat162 x[ne] = {{0.0f, 0.0f}};
  
@@ -4717,7 +4696,7 @@ index 325cb9306..cdd6038e6 100644
              if (I ==  8 && J ==  8) return true;
              if (I == 16 && J ==  4) return true;
              if (I == 16 && J ==  8) return true;
-@@ -513,7 +516,7 @@ namespace ggml_cuda_mma {
+@@ -513,7 +515,7 @@ namespace ggml_cuda_mma {
          static constexpr int ne = tile<I_, J_, T, DATA_LAYOUT_I_MAJOR>::ne;
          T x[ne] = {0};
  
@@ -4726,7 +4705,7 @@ index 325cb9306..cdd6038e6 100644
              return tile<I_, J_, T, DATA_LAYOUT_I_MAJOR>::supported();
          }
  
-@@ -537,7 +540,7 @@ namespace ggml_cuda_mma {
+@@ -537,7 +539,7 @@ namespace ggml_cuda_mma {
  
          T x[ne] = {0};
  
@@ -4735,7 +4714,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 16 && J == 16) return true;
              if (I == 16 && J == 8)  return true;
              if (I == 16 && J == 4)  return true;
-@@ -578,7 +581,7 @@ namespace ggml_cuda_mma {
+@@ -578,7 +580,7 @@ namespace ggml_cuda_mma {
  
          half2 x[ne] = {{0.0f, 0.0f}};
  
@@ -4744,7 +4723,7 @@ index 325cb9306..cdd6038e6 100644
              return tile<I_, J_, float, DATA_LAYOUT_I_MAJOR_MIRRORED>::supported();
          }
  
-@@ -594,7 +597,7 @@ namespace ggml_cuda_mma {
+@@ -594,7 +596,7 @@ namespace ggml_cuda_mma {
  
          half2 x[ne] = {{0.0f, 0.0f}};
  
@@ -4753,7 +4732,7 @@ index 325cb9306..cdd6038e6 100644
              if (I ==  8 && J ==  4) return true;
              return false;
          }
-@@ -628,7 +631,7 @@ namespace ggml_cuda_mma {
+@@ -628,7 +630,7 @@ namespace ggml_cuda_mma {
  
          nv_bfloat162 x[ne] = {{0.0f, 0.0f}};
  
@@ -4762,7 +4741,7 @@ index 325cb9306..cdd6038e6 100644
              return tile<I_, J_, float, DATA_LAYOUT_I_MAJOR_MIRRORED>::supported();
          }
  
-@@ -650,7 +653,7 @@ namespace ggml_cuda_mma {
+@@ -650,7 +652,7 @@ namespace ggml_cuda_mma {
  
          half2 x[ne] = {{0.0f, 0.0f}};
  
@@ -4771,7 +4750,7 @@ index 325cb9306..cdd6038e6 100644
              if (I ==  8 && J ==  4) return true;
              return false;
          }
-@@ -680,10 +683,10 @@ namespace ggml_cuda_mma {
+@@ -680,10 +682,10 @@ namespace ggml_cuda_mma {
          static constexpr int         J  = J_;
          static constexpr data_layout dl = DATA_LAYOUT_I_MAJOR_SCRAMBLED;
  
@@ -4784,7 +4763,7 @@ index 325cb9306..cdd6038e6 100644
              if (I == 16 && J == 16) return true;
              return false;
          }
-@@ -1604,3 +1607,5 @@ namespace ggml_cuda_mma {
+@@ -1604,3 +1606,5 @@ namespace ggml_cuda_mma {
  #endif // AMD_WMMA_AVAILABLE
      }
  }

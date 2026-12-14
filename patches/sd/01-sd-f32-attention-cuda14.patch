@@ -13,12 +13,6 @@ index 98ec75f..b8c14eb 100644
              CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}")
          if (SD_CUDA_CUTLASS_PATH)
              target_sources(${SD_LIB} PRIVATE src/core/cuda/cute_attention.cu src/core/cuda/i8_projection.cu src/core/cuda/i8_gated_residual.cu src/core/cuda/i8_gemm.cu src/core/cuda/bf16_gemm.cu)
-diff --git a/ggml b/ggml
---- a/ggml
-+++ b/ggml
-@@ -1 +1 @@
--Subproject commit d803c238f67915fb825a9aa4df27b99356d51597
-+Subproject commit d803c238f67915fb825a9aa4df27b99356d51597-dirty
 diff --git a/src/core/cuda/CMakeLists.txt b/src/core/cuda/CMakeLists.txt
 index e2dd3f9..fd07c0a 100644
 --- a/src/core/cuda/CMakeLists.txt
@@ -77,9 +71,3 @@ index 52d9cfc..116661b 100644
          v_in = ggml_reshape_3d(ctx, v_in, v_in->ne[0], L_k, n_kv_head * N);
  
          if (mask_in != nullptr) {
-diff --git a/thirdparty/cutlass b/thirdparty/cutlass
---- a/thirdparty/cutlass
-+++ b/thirdparty/cutlass
-@@ -1 +1 @@
--Subproject commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e
-+Subproject commit ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e-dirty

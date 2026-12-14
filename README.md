@@ -1,14 +1,12 @@
-# Kepler CUDA AI (`sm_30` Native FlashAttention Port)
+# Kepler CUDA AI
 
-Run modern local AI engines—**`llama.cpp`** and **`stable-diffusion.cpp`** (including multimodal DiT/FLOW models like **Qwen-Image 2.1 Turbo + Qwen3-VL 8B**)—with native CUDA acceleration on 13-year-old **NVIDIA Kepler (`sm_30`, Compute Capability 3.0)** GPUs (e.g., GeForce GT 740M, 4 GB VRAM).
-
----
+Native CUDA 10.2 acceleration and a custom FP32 FlashAttention kernel for `llama.cpp` and `stable-diffusion.cpp` on legacy NVIDIA Kepler (`sm_30`, Compute Capability 3.0) GPUs.
 
 ## Overview
 
-Modern GGML-based inference engines target Turing/Ampere and newer GPUs with hardware Tensor Cores (`mma` instructions). Official NVIDIA support for Kepler (`sm_30`) ended with **CUDA 10.2**, leaving legacy GPUs either completely unsupported or forced onto slow CPU fallbacks.
+Current GGML inference backends depend on C++17, CUDA 11+ headers, and hardware Tensor Cores found in Turing and newer architectures. Official NVIDIA support for Kepler (`sm_30`) ended with **CUDA 10.2**, leaving these GPUs without native acceleration in modern builds.
 
-This repository provides a reproducible **multi-stage Docker build system** and a set of **C++/CUDA patches** that bring native `sm_30` GPU execution—including a custom **warp-shuffle FP32 FlashAttention kernel**—to modern Linux distributions (tested on Ubuntu 26.04) with only an NVIDIA host driver installed.
+This repository bridges that gap by backporting modern C++17 and CUDA 11+ inference constructs down to **CUDA 10.2 / C++14**, paired with a custom **FP32 warp-shuffle FlashAttention kernel** and an isolated multi-stage Docker build system.
 
 ---
 
@@ -20,20 +18,20 @@ This repository provides a reproducible **multi-stage Docker build system** and 
 
 ---
 
-## Key Engineering Highlights
+## Technical Implementation
 
 1. **Isolated Multi-Stage Docker Pipeline:**
-   * **Builder (`kepler-cuda-base:10.2`):** Ubuntu 18.04 + CUDA Toolkit 10.2 (stream-extracted without samples/driver bloat) + GCC 7/9 + CMake 3.28.
-   * **Minimal Runtime Images (`kepler-llama:fa`, `kepler-sd:fa`):** Lightweight runtime containers (~368–527 MB) bundling only the compiled binaries and required CUDA 10.2 shared libraries (`libcudart`, `libcublas`), keeping the host OS completely clean.
-2. **CUDA 14 / C++14 Build Compatibility:**
-   * Backports C++17 constructs to CUDA 14 / C++14 across `stable-diffusion.cpp`, `llama.cpp`, `ggml`, and `cutlass`, replacing `cublasGemmEx` FP32 paths with native `cublasSgemm`, targeting `-DCMAKE_CUDA_ARCHITECTURES=30`, and excluding incompatible template instantiations.
-3. **Custom Native `sm_30` FlashAttention Kernel (`fattn.cu`):**
-   * Replaces the unsupported `GGML_OP_FLASH_ATTN_EXT` stub with a bank-conflict-padded (`16x129`) tiled warp-level CUDA kernel built for `sm_30` without Tensor Cores.
-   * Uses **warp-level shuffle intrinsics** (`__shfl_xor_sync`) and **FP32 Online Softmax**, supporting Grouped-Query Attention (GQA), ALiBi slopes, and logit softcapping.
-   * Implements **Shared-Memory Tiling** (`TILE_KV=16`) for `head_dim <= 128`, plus a register-based fallback up to `head_dim <= 256`, with full 4D tensor striding (`nb0..nb3`) required by sliced/non-contiguous tensors in modern DiT architectures.
-4. **Precision & Overflow Handling (`FP32` Compute):**
-   * **`stable-diffusion.cpp`:** Keeps Key and Value (K/V) tensors in **FP32** on backends without hardware MMA (`!sd_backend_supports_cuda_mma`) and clamps outputs to `±65504`, preventing half-precision activation overflows in Qwen-Image 2.1 while maintaining O(N) memory complexity.
-   * **`llama.cpp`:** Keeps the KV cache in **FP16** by default to conserve scarce 4 GB VRAM, converting to **FP32** on the fly inside the attention kernel for stable accumulation (optional `-ctk f32 -ctv f32` is also supported).
+   * **Builder (`kepler-cuda-base:10.2`):** Ubuntu 18.04 + CUDA Toolkit 10.2 (stream-extracted without samples or driver bloat) + GCC 7/9 + CMake 3.28.
+   * **Minimal Runtime Images (`kepler-llama:fa`, `kepler-sd:fa`):** Lightweight containers (~368–527 MB) bundling only the compiled binaries and required CUDA 10.2 shared libraries (`libcudart`, `libcublas`), keeping the host OS clean.
+2. **CUDA 10.2 / C++14 Build Compatibility:**
+   * Backports C++17 constructs to CUDA 10.2 / C++14 across `stable-diffusion.cpp`, `llama.cpp`, `ggml`, and `cutlass`, replacing `cublasGemmEx` FP32 paths with native `cublasSgemm`, compiling for `-DCMAKE_CUDA_ARCHITECTURES=30`, and excluding unsupported template instantiations.
+3. **Custom `sm_30` FlashAttention Kernel (`fattn.cu`):**
+   * Replaces the unsupported `GGML_OP_FLASH_ATTN_EXT` stub with a bank-conflict-padded (`16x129`) tiled warp-level CUDA kernel designed for `sm_30` without Tensor Cores.
+   * Uses warp-level shuffle intrinsics (`__shfl_xor_sync`) and FP32 Online Softmax, supporting Grouped-Query Attention (GQA), ALiBi slopes, and logit softcapping.
+   * Implements Shared-Memory Tiling (`TILE_KV=16`) for `head_dim <= 128`, plus a register-based fallback up to `head_dim <= 256`, with full 4D tensor striding (`nb0..nb3`) required by sliced/non-contiguous tensors in modern DiT architectures.
+4. **Precision & Overflow Handling (FP32 Compute):**
+   * **`stable-diffusion.cpp`:** Keeps Key and Value (K/V) tensors in FP32 on backends without hardware MMA (`!sd_backend_supports_cuda_mma`) and clamps outputs to `±65504`, avoiding half-precision activation overflows in Qwen-Image 2.1 while maintaining O(N) memory complexity.
+   * **`llama.cpp`:** Keeps the KV cache in FP16 by default to conserve 4 GB VRAM, converting to FP32 on the fly inside the attention kernel for stable accumulation (optional `-ctk f32 -ctv f32` is also supported).
 
 ---
 
