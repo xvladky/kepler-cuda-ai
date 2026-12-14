@@ -36,8 +36,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.* /usr/lib/x86_64-linux-gnu/
 COPY --from=builder /usr/local/cuda-10.2/targets/x86_64-linux/lib/libcudart.so.10.2.* /usr/local/cuda-10.2/lib64/
-COPY --from=builder /usr/lib/x86_64-linux-gnu/libcublas.so.10.2.* /usr/lib/x86_64-linux-gnu/
-COPY --from=builder /usr/lib/x86_64-linux-gnu/libcublasLt.so.10.2.* /usr/lib/x86_64-linux-gnu/
+COPY --from=builder /usr/local/cuda-10.2/targets/x86_64-linux/lib/libcublas.so.10.2.* /usr/lib/x86_64-linux-gnu/
+COPY --from=builder /usr/local/cuda-10.2/targets/x86_64-linux/lib/libcublasLt.so.10.2.* /usr/lib/x86_64-linux-gnu/
 RUN echo "/usr/local/cuda-10.2/lib64" > /etc/ld.so.conf.d/cuda-10-2.conf && ldconfig
 
 COPY --from=builder /src/build/bin/llama-cli /usr/local/bin/llama-cli

@@ -10,7 +10,8 @@ if [ ! -d "$MODELS_DIR" ]; then
     exit 1
 fi
 
-echo "# Kepler GT 740M (sm_30, 4 GB VRAM) Benchmark Results" > "$OUT_FILE"
+GPU_INFO=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader -i 0 2>/dev/null | head -n 1 || echo "NVIDIA Kepler GPU (sm_30)")
+echo "# ${GPU_INFO} — Benchmark Results" > "$OUT_FILE"
 echo "Date: $(date)" >> "$OUT_FILE"
 echo "" >> "$OUT_FILE"
 
@@ -74,9 +75,10 @@ docker run --rm --runtime=nvidia \
 
 echo "" >> "$OUT_FILE"
 echo "==> 4. Measuring Peak VRAM at Context 4096 (FA OFF vs FA ON)..."
+TOTAL_VRAM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits -i 0 2>/dev/null | head -n 1 || echo "0")
 echo "## 4. Peak VRAM Footprint (-c 4096, Qwen3.5-4B-Q4_K_M, -ngl 99)" >> "$OUT_FILE"
-echo "| Mode | Context | Peak VRAM (MiB) |" >> "$OUT_FILE"
-echo "| :--- | :---: | :---: |" >> "$OUT_FILE"
+echo "| Mode | Context | Peak Used | Free / Total |" >> "$OUT_FILE"
+echo "| :--- | :---: | :---: | :---: |" >> "$OUT_FILE"
 
 for fa_mode in 0 1; do
     measure_vram_bg "/tmp/vram_fa_${fa_mode}.log" &
@@ -90,8 +92,9 @@ for fa_mode in 0 1; do
       -p "Write a concise technical summary of GPU warp shuffle operations." -n 32 >/dev/null 2>&1 || true
     kill "$MON_PID" 2>/dev/null || true
     PEAK_VRAM=$(sort -nr "/tmp/vram_fa_${fa_mode}.log" | head -n 1)
+    FREE_VRAM=$((TOTAL_VRAM - PEAK_VRAM))
     LABEL=$([ "$fa_mode" -eq 1 ] && echo "FP32 FlashAttention ON" || echo "FlashAttention OFF")
-    echo "| $LABEL | 4096 | ${PEAK_VRAM} MiB |" >> "$OUT_FILE"
+    echo "| $LABEL | 4096 | ${PEAK_VRAM} MiB | ${FREE_VRAM} / ${TOTAL_VRAM} MiB |" >> "$OUT_FILE"
     rm -f "/tmp/vram_fa_${fa_mode}.log"
 done
 
