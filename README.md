@@ -41,12 +41,13 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 
 ### 1. Multimodal Image Diffusion (`sd-cli` — Qwen-Image 2.1 Turbo + Qwen3-VL 8B)
 
-| Resolution | Steps | Precision / Offload Setup | Speed | Total Time | Peak VRAM |
+| Resolution (`1× ref`) | Steps | Precision / Offload Setup | Steady Speed | Total Time | Compute Buffer VRAM |
 | :--- | :---: | :--- | :---: | :---: | :---: |
-| `160x256` (2× `512` refs) | 8 (Turbo) | FP32 FA ON, `--offload-to-cpu`, VLM/VAE on CPU | ~29.5 s/it | 341 s (~5.7 min) | **3452 MiB** / 4039 MiB |
-| `384x384` (1× `512` ref) | 8 (Turbo) | FP32 FA ON, `prefix_cache=f32`, VLM/VAE on CPU | 97.9 s/it | 1022 s (~17.0 min) | **247.9 MB** (compute) |
-| `512x512` (1× `512` ref) | 8 (Turbo) | FA OFF (`cublasSgemm`), `prefix_cache=f32` | **76.1 s/it** | **1018 s (~17.0 min)** | 464.5 MB (compute) |
-| `512x512` (1× `512` ref) | 8 (Turbo) | FP32 FA ON, `prefix_cache=f32` | 242.8 s/it | 2433 s (~40.5 min) | **431.7 MB** (compute) |
+| `384x384` | 8 (Turbo) | FP32 FA ON, `prefix_cache=f32`, VLM/VAE on CPU | 89.6 s/it | 948 s (~15.8 min) | **247.9 MB** |
+| `512x512` | 8 (Turbo) | FA OFF (`cublasSgemm`), `prefix_cache=f32` | **76.1 s/it** | **1012 s (~16.9 min)** | 464.5 MB |
+| `512x512` | 8 (Turbo) | FP32 FA ON, `prefix_cache=f32` | 216.5 s/it | 2213 s (~36.9 min) | **431.7 MB** |
+
+> **Diffusion Takeaway:** At moderate resolutions (`<= 512x512`), `FA OFF` leverages NVIDIA's assembly `cublasSgemm` for maximum speed (`76.1 s/it`), whereas `FP32 FA ON` trades throughput for linear $O(N)$ attention memory (`431.7 MB` vs. `464.5 MB` compute buffer; total `nvidia-smi` allocation stays within **~3.1–3.45 GiB / 4039 MiB**), preventing out-of-memory crashes at higher resolutions or multi-reference workloads.
 
 ### 2. LLM Inference (`llama-bench` — `9fba51d2c`)
 
@@ -68,7 +69,7 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 | **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | CPU Only (`-ngl 0`) | 10.67 t/s | **4.25 t/s** |
 | **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | Hybrid GPU (`-ngl 20`) | **10.70 t/s** | 1.39 t/s |
 
-> **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions and hardware CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`), adding per-token dequantization and kernel-launch overhead at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impractical or impossible on legacy CPUs.
+> **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions and hardware CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`), adding per-token dequantization and kernel-launch overhead at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impossible on legacy CPUs.
 
 ---
 

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 MODELS_DIR="${1:-./models}"
-REF_IMAGE="${2:-ref_image.png}"
+REF_IMAGE="${2:-}"
+TEST_FILTER="${3:-all}"
 IMAGE="kepler-sd:fa"
 OUT_DIR="./sd_benchmark_$(date +%Y%m%d_%H%M%S)"
 STEPS=8
@@ -10,12 +11,38 @@ PROMPT="Natural raw photograph, preserve exact photographic realism, fine natura
 
 if [ ! -d "$MODELS_DIR" ]; then
     echo "Error: Models directory '$MODELS_DIR' not found."
-    echo "Usage: $0 /path/to/models [ref_image.png]"
+    echo "Usage: $0 /path/to/models [ref_image.png] [all|01|02|03|04]"
     exit 1
 fi
 
 mkdir -p "$OUT_DIR"
 SUMMARY_MD="$OUT_DIR/RESULTS.md"
+
+# Resolve or auto-generate reference image
+REF_MOUNT_DIR="$MODELS_DIR"
+if [ -n "$REF_IMAGE" ] && [ -f "$MODELS_DIR/$REF_IMAGE" ]; then
+    REF_FILE="$REF_IMAGE"
+elif [ -f "$MODELS_DIR/ref_image.png" ]; then
+    REF_FILE="ref_image.png"
+else
+    echo "[*] No reference image provided/found; generating synthetic 256x256 test PNG..."
+    python3 - "$OUT_DIR/auto_ref_256.png" << 'PYEOF'
+import sys, zlib, struct
+w, h = 256, 256
+raw = bytearray()
+for y in range(h):
+    raw.append(0)
+    for x in range(w):
+        raw.extend((x ^ y) & 0xff for _ in range(3))
+def chunk(tag, data):
+    return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+with open(sys.argv[1], "wb") as f:
+    f.write(png)
+PYEOF
+    REF_MOUNT_DIR="$(pwd)/$OUT_DIR"
+    REF_FILE="auto_ref_256.png"
+fi
 
 GPU_INFO=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader -i 0 2>/dev/null | head -n 1 || echo "NVIDIA Kepler GPU (sm_30)")
 
@@ -29,8 +56,8 @@ cat << EOF > "$SUMMARY_MD"
 # ${GPU_INFO} — Diffusion Benchmark Results (Qwen-Image 2.1 Turbo)
 Date: $(date)
 
-| Test | Prefix Cache | FlashAttention | Resolution | Segments | Compute Buffer VRAM | Iter 1 (s/it) | Iter 2+ (s/it) | Total Time | Status |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Test | Prefix Cache | FlashAttention | Resolution | Segments | Compute VRAM | Peak Total VRAM | Iter 1 (s/it) | Iter 2+ (s/it) | Total Time | Status |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 EOF
 
 run_test() {
@@ -38,12 +65,22 @@ run_test() {
     local CACHE="$2"
     local FA="$3"
     local RES="$4"
+
+    if [ "$TEST_FILTER" != "all" ] && [[ "$NAME" != "${TEST_FILTER}"* ]]; then
+        return 0
+    fi
+
     local LOG_FILE="$OUT_DIR/${NAME}.log"
     local OUT_IMG="/out/bench_${NAME}.png"
 
     echo "=========================================================="
     echo "[*] Running test: $NAME (cache=$CACHE, fa=$FA, res=${RES}x${RES})"
     echo "=========================================================="
+
+    local VRAM_LOG="/tmp/sd_vram_${NAME}.log"
+    rm -f "$VRAM_LOG"
+    (while true; do nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i 0 >> "$VRAM_LOG" 2>/dev/null || true; sleep 2; done) &
+    local MON_PID=$!
 
     local START_TS=$(date +%s)
 
@@ -54,6 +91,7 @@ run_test() {
       -e NVIDIA_DRIVER_CAPABILITIES=compute,utility \
       -e GGML_CUDA_CUBLAS_COMPUTE_TYPE=f32 \
       -v "$MODELS_DIR":/models:ro \
+      -v "$REF_MOUNT_DIR":/ref:ro \
       -v "$(pwd)/$OUT_DIR":/out \
       --entrypoint sd-cli \
       "$IMAGE" -v \
@@ -74,10 +112,14 @@ run_test() {
         --vae-on-cpu \
         --vae-tiling \
         --vae-tile-size 256 \
-        -r "/models/$REF_IMAGE" \
+        -r "/ref/$REF_FILE" \
         -o "$OUT_IMG" > "$LOG_FILE" 2>&1
     local EXIT_CODE=$?
     set -e
+    kill "$MON_PID" 2>/dev/null || true
+    local PEAK_TOTAL_VRAM=$(sort -nr "$VRAM_LOG" 2>/dev/null | head -n 1 || echo "N/A")
+    [ -n "$PEAK_TOTAL_VRAM" ] && PEAK_TOTAL_VRAM="${PEAK_TOTAL_VRAM} MiB" || PEAK_TOTAL_VRAM="N/A"
+    rm -f "$VRAM_LOG"
 
     local END_TS=$(date +%s)
     local TOTAL_SEC=$((END_TS - START_TS))

@@ -87,6 +87,6 @@ Measured on **NVIDIA GeForce GT 740M (4 GB DDR3 VRAM)** using `./benchmark_sd.sh
 
 | Resolution | FlashAttention | Compute Buffer VRAM | Step 1 (Cold) | Step 2+ (Steady) | Best Use Case |
 | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`512x512`** | **`off`** | 464.48 MB | 159.07 s/it | **76.14 s/it** | Fastest throughput at `<= 512x512` (uses assembly `cublasSgemm`) |
-| **`512x512`** | **`on`** | **431.68 MB** (-32.8 MB) | 411.80 s/it | 242.75 s/it | Prevents `O(N^2)` VRAM spikes at higher resolutions |
-| **`384x384`** | **`on`** | **247.86 MB** | 174.69 s/it | **98.17 s/it** | Fast, ultra-low VRAM footprint for rapid iteration |
+| **`512x512`** | **`off`** | 464.48 MB | 159.27 s/it | **76.06 s/it** | Fastest throughput at `<= 512x512` (uses assembly `cublasSgemm`) |
+| **`512x512`** | **`on`** | **431.68 MB** (-32.8 MB) | 372.96 s/it | 216.47 s/it | Prevents `O(N^2)` VRAM spikes at higher resolutions |
+| **`384x384`** | **`on`** | **247.86 MB** | 162.65 s/it | **89.64 s/it** | Fast, ultra-low VRAM footprint for rapid iteration |

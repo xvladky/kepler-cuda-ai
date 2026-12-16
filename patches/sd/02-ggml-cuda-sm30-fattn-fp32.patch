@@ -2008,10 +2008,10 @@ index 57a28556..e1f08d10 100644
  }
  
 diff --git a/src/ggml-cuda/fattn.cu b/src/ggml-cuda/fattn.cu
-index 99e25cbd..173c93ab 100644
+index 99e25cbd..574604cd 100644
 --- a/src/ggml-cuda/fattn.cu
 +++ b/src/ggml-cuda/fattn.cu
-@@ -1,787 +1,620 @@
+@@ -1,787 +1,689 @@
 -#include "common.cuh"
 -#include "fattn-common.cuh"
 -#include "fattn-mma-f16.cuh"
@@ -2222,7 +2222,10 @@ index 99e25cbd..173c93ab 100644
 -#if defined(GGML_USE_HIP) || defined(GGML_USE_MUSA)
 -    GGML_UNUSED_VARS(cc, dst, ncols1, ncols2);
 -    return false;
--#else
++__device__ __forceinline__ float warp_bcast_lane0(float val) {
++#if defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ >= 9)
++    return __shfl_sync(0xffffffff, val, 0);
+ #else
 -    const ggml_tensor * Q    = dst->src[0];
 -    const ggml_tensor * K    = dst->src[1];
 -    const ggml_tensor * mask = dst->src[3];
@@ -2236,6 +2239,39 @@ index 99e25cbd..173c93ab 100644
 -
 -    // the dense kernel handles up to 64/ncols2 queries per K/V pass, the single-query gather has to beat that
 -    const int64_t n_gather = (ncols1 == 1 ? std::min<int64_t>(Q->ne[1], 64/ncols2) : ncols1) * (int64_t) n_kv_max;
+-
+-    return GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc) &&
+-        mask != nullptr && n_kv_max > 0 && max_bias == 0.0f && logit_softcap == 0.0f &&
+-        mask->ne[0] == K->ne[1] && mask->ne[1] >= Q->ne[1] && mask->ne[2] == 1 &&
+-        K->ne[1] >= std::max<int64_t>(4096, 2*n_gather);
+-#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++    return __shfl(val, 0);
++#endif
+ }
+ 
+-template <int DKQ, int DV, int ncols2>
+-static void ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+-    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
+-    const ggml_tensor * Q = dst->src[0];
+-
+-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+-    if constexpr (DKQ == 128 && DV == 128 && ncols2 == 1) {
+-        if (ampere_mma_available(cc) &&
+-            ggml_cuda_fattn_mma_shared_size(128, 128, 128, 1, cc, ggml_cuda_info().devices[ctx.device].warp_size) <=
+-                ggml_cuda_info().devices[ctx.device].smpbo &&
+-            Q->ne[1] >= 4096 && Q->ne[1] % 128 == 0 && dst->src[1]->ne[1] >= 4096 && dst->src[3] == nullptr &&
+-            Q->ne[2] == dst->src[1]->ne[2]) {
+-            ggml_cuda_flash_attn_ext_mma_f16_case<128, 128, 128, 1>(ctx, dst);
+-            return;
+-        }
+-    }
+-    if constexpr (ggml_cuda_flash_attn_ext_mma_f16_may_use_sparse(DKQ, DV, 1, ncols2)) {
+-        // a sparse variant at the full tile width gathers the union of its queries once, prefer it for large batches
+-        constexpr bool has_wide_sparse = ggml_cuda_flash_attn_ext_mma_f16_may_use_sparse(DKQ, DV, 64/ncols2, ncols2);
+-        if (!(has_wide_sparse && Q->ne[1] > 32/ncols2) && ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(cc, dst, 1, ncols2)) {
+-            ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 1, ncols2>(ctx, dst);
+-            return;
+-        }
 +template <typename T_K, typename T_V>
 +__global__ void flash_attn_ext_sm30_tiled128_kernel(
 +        const char * __restrict__ Q_base,
@@ -2278,31 +2314,16 @@ index 99e25cbd..173c93ab 100644
 +
 +    if (head_q >= n_heads_q) {
 +        return;
-+    }
- 
--    return GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc) &&
--        mask != nullptr && n_kv_max > 0 && max_bias == 0.0f && logit_softcap == 0.0f &&
--        mask->ne[0] == K->ne[1] && mask->ne[1] >= Q->ne[1] && mask->ne[2] == 1 &&
--        K->ne[1] >= std::max<int64_t>(4096, 2*n_gather);
+     }
 -#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
--}
-+    const bool valid_q = (q_idx < n_q);
  
--template <int DKQ, int DV, int ncols2>
--static void ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
--    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
--    const ggml_tensor * Q = dst->src[0];
--
--#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
--    if constexpr (DKQ == 128 && DV == 128 && ncols2 == 1) {
--        if (ampere_mma_available(cc) &&
--            ggml_cuda_fattn_mma_shared_size(128, 128, 128, 1, cc, ggml_cuda_info().devices[ctx.device].warp_size) <=
--                ggml_cuda_info().devices[ctx.device].smpbo &&
--            Q->ne[1] >= 4096 && Q->ne[1] % 128 == 0 && dst->src[1]->ne[1] >= 4096 && dst->src[3] == nullptr &&
--            Q->ne[2] == dst->src[1]->ne[2]) {
--            ggml_cuda_flash_attn_ext_mma_f16_case<128, 128, 128, 1>(ctx, dst);
+-    if constexpr (ncols2 <= 8) {
+-        if (turing_mma_available(cc) && Q->ne[1] <= 8/ncols2) {
+-            ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 8/ncols2, ncols2>(ctx, dst);
 -            return;
 -        }
++    const bool valid_q = (q_idx < n_q);
++
 +    float slope = 1.0f;
 +    if (max_bias > 0.0f) {
 +        const uint32_t n_head_log2 = 1u << (uint32_t) floorf(log2f((float) n_heads_q));
@@ -2312,29 +2333,14 @@ index 99e25cbd..173c93ab 100644
 +            ? powf(m0, head_q + 1)
 +            : powf(m1, 2 * (head_q - n_head_log2) + 1);
      }
--    if constexpr (ggml_cuda_flash_attn_ext_mma_f16_may_use_sparse(DKQ, DV, 1, ncols2)) {
--        // a sparse variant at the full tile width gathers the union of its queries once, prefer it for large batches
--        constexpr bool has_wide_sparse = ggml_cuda_flash_attn_ext_mma_f16_may_use_sparse(DKQ, DV, 64/ncols2, ncols2);
--        if (!(has_wide_sparse && Q->ne[1] > 32/ncols2) && ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(cc, dst, 1, ncols2)) {
--            ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 1, ncols2>(ctx, dst);
--            return;
--        }
--    }
--#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
- 
--    if constexpr (ncols2 <= 8) {
--        if (turing_mma_available(cc) && Q->ne[1] <= 8/ncols2) {
--            ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 8/ncols2, ncols2>(ctx, dst);
--            return;
--        }
--    }
-+    float q_reg[4];
-+    float o_acc[4];
  
 -    if constexpr (ncols2 <= 16) {
 -        if (Q->ne[1] <= 16/ncols2) {
 -            ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 16/ncols2, ncols2>(ctx, dst);
 -            return;
++    float q_reg[4];
++    float o_acc[4];
++
 +#pragma unroll
 +    for (int i = 0; i < 4; ++i) {
 +        const int d = lane + i * 32;
@@ -2378,7 +2384,9 @@ index 99e25cbd..173c93ab 100644
  
 -    ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 64/ncols2, ncols2>(ctx, dst);
 -}
--
++    float S = 0.0f;
++    float M = -INFINITY;
+ 
 -template <int DKQ, int DV>
 -static void ggml_cuda_flash_attn_ext_mma_f16_switch_ncols2(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
 -    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
@@ -2387,14 +2395,12 @@ index 99e25cbd..173c93ab 100644
 -    const ggml_tensor * K    = dst->src[1];
 -    const ggml_tensor * V    = dst->src[2];
 -    const ggml_tensor * mask = dst->src[3];
-+    float S = 0.0f;
-+    float M = -INFINITY;
- 
--    float max_bias = 0.0f;
--    memcpy(&max_bias, (const float *) KQV->op_params + 1, sizeof(float));
 +    for (int kv_start = 0; kv_start < n_kv; kv_start += TILE_KV) {
 +        const int tile_len = min(TILE_KV, n_kv - kv_start);
  
+-    float max_bias = 0.0f;
+-    memcpy(&max_bias, (const float *) KQV->op_params + 1, sizeof(float));
+-
 -    // Edge cases like no mask, ALiBi, unpadded K/V, or misaligned addresses for large data transfers
 -    //     are put into the template specialization without GQA optimizations.
 -    bool use_gqa_opt = mask && max_bias == 0.0f && K->ne[1] % FATTN_KQ_STRIDE == 0;
@@ -2452,6 +2458,14 @@ index 99e25cbd..173c93ab 100644
 -            return;
          } else {
 -            GGML_ABORT("fatal error");
+-        }
+-    }
+-
+-    // On RDNA it is preferable to minimize wasted compute vs. duplicate I/O for the mask.
+-    if (amd_wmma_available(cc)) {
+-        if (use_gqa_opt && gqa_ratio % 8 == 0) {
+-            ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 8>(ctx, dst);
+-            return;
 +#pragma unroll
 +            for (int step = 0; step < 16; ++step) {
 +                const int idx = tid + step * 128;
@@ -2464,12 +2478,9 @@ index 99e25cbd..173c93ab 100644
 +                }
 +            }
          }
--    }
  
--    // On RDNA it is preferable to minimize wasted compute vs. duplicate I/O for the mask.
--    if (amd_wmma_available(cc)) {
--        if (use_gqa_opt && gqa_ratio % 8 == 0) {
--            ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 8>(ctx, dst);
+-        if (use_gqa_opt && gqa_ratio % 4 == 0) {
+-            ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 4>(ctx, dst);
 -            return;
 +        if (v_vec4_ok) {
 +#pragma unroll
@@ -2495,19 +2506,86 @@ index 99e25cbd..173c93ab 100644
 +            }
          }
  
--        if (use_gqa_opt && gqa_ratio % 4 == 0) {
--            ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 4>(ctx, dst);
--            return;
--        }
-+        __syncthreads();
- 
 -        if (use_gqa_opt && gqa_ratio % 2 == 0) {
 -            ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 2>(ctx, dst);
 -            return;
 -        }
 -    }
++        __syncthreads();
 +        if (valid_q) {
-+            for (int r = 0; r < tile_len; ++r) {
++            int r = 0;
++            if (mask_row_ptr == nullptr) {
++                for (; r + 3 < tile_len; r += 4) {
++                    float d0 = q_reg[0] * s_K[r + 0][lane] + q_reg[1] * s_K[r + 0][lane + 32] +
++                               q_reg[2] * s_K[r + 0][lane + 64] + q_reg[3] * s_K[r + 0][lane + 96];
++                    float d1 = q_reg[0] * s_K[r + 1][lane] + q_reg[1] * s_K[r + 1][lane + 32] +
++                               q_reg[2] * s_K[r + 1][lane + 64] + q_reg[3] * s_K[r + 1][lane + 96];
++                    float d2 = q_reg[0] * s_K[r + 2][lane] + q_reg[1] * s_K[r + 2][lane + 32] +
++                               q_reg[2] * s_K[r + 2][lane + 64] + q_reg[3] * s_K[r + 2][lane + 96];
++                    float d3 = q_reg[0] * s_K[r + 3][lane] + q_reg[1] * s_K[r + 3][lane + 32] +
++                               q_reg[2] * s_K[r + 3][lane + 64] + q_reg[3] * s_K[r + 3][lane + 96];
++
++                    float s0 = warp_reduce_sum_sm30(d0) * scale;
++                    float s1 = warp_reduce_sum_sm30(d1) * scale;
++                    float s2 = warp_reduce_sum_sm30(d2) * scale;
++                    float s3 = warp_reduce_sum_sm30(d3) * scale;
++
++                    float ms = 1.0f, w0 = 0.0f, w1 = 0.0f, w2 = 0.0f, w3 = 0.0f;
++                    if (lane == 0) {
++                        if (logit_softcap != 0.0f) {
++                            s0 = logit_softcap * tanhf(s0);
++                            s1 = logit_softcap * tanhf(s1);
++                            s2 = logit_softcap * tanhf(s2);
++                            s3 = logit_softcap * tanhf(s3);
++                        }
++                        if (!isfinite(s0)) s0 = -INFINITY;
++                        if (!isfinite(s1)) s1 = -INFINITY;
++                        if (!isfinite(s2)) s2 = -INFINITY;
++                        if (!isfinite(s3)) s3 = -INFINITY;
++
++                        const float m_blk = fmaxf(fmaxf(s0, s1), fmaxf(s2, s3));
++                        if (isfinite(m_blk)) {
++                            const float Mold = M;
++                            if (m_blk > M) {
++                                M  = m_blk;
++                                ms = expf(Mold - M);
++                            } else {
++                                ms = 1.0f;
++                            }
++                            w0 = isfinite(s0) ? expf(s0 - M) : 0.0f;
++                            w1 = isfinite(s1) ? expf(s1 - M) : 0.0f;
++                            w2 = isfinite(s2) ? expf(s2 - M) : 0.0f;
++                            w3 = isfinite(s3) ? expf(s3 - M) : 0.0f;
++                            S  = S * ms + (w0 + w1 + w2 + w3);
++                        }
++                    }
+ 
+-    if (use_gqa_opt && gqa_ratio > 4) {
+-        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 8>(ctx, dst);
+-        return;
+-    }
++                    ms = warp_bcast_lane0(ms);
++                    w0 = warp_bcast_lane0(w0);
++                    w1 = warp_bcast_lane0(w1);
++                    w2 = warp_bcast_lane0(w2);
++                    w3 = warp_bcast_lane0(w3);
+ 
+-    if (use_gqa_opt && gqa_ratio > 2) {
+-        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 4>(ctx, dst);
+-        return;
+-    }
++                    o_acc[0] = o_acc[0] * ms + w0 * s_V[r + 0][lane]      + w1 * s_V[r + 1][lane]      + w2 * s_V[r + 2][lane]      + w3 * s_V[r + 3][lane];
++                    o_acc[1] = o_acc[1] * ms + w0 * s_V[r + 0][lane + 32] + w1 * s_V[r + 1][lane + 32] + w2 * s_V[r + 2][lane + 32] + w3 * s_V[r + 3][lane + 32];
++                    o_acc[2] = o_acc[2] * ms + w0 * s_V[r + 0][lane + 64] + w1 * s_V[r + 1][lane + 64] + w2 * s_V[r + 2][lane + 64] + w3 * s_V[r + 3][lane + 64];
++                    o_acc[3] = o_acc[3] * ms + w0 * s_V[r + 0][lane + 96] + w1 * s_V[r + 1][lane + 96] + w2 * s_V[r + 2][lane + 96] + w3 * s_V[r + 3][lane + 96];
++                }
++            }
+ 
+-    if (use_gqa_opt && gqa_ratio > 1) {
+-        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 2>(ctx, dst);
+-        return;
+-    }
++            for (; r < tile_len; ++r) {
 +                const int kv_idx = kv_start + r;
 +                float mv = 0.0f;
 +                if (mask_row_ptr != nullptr) {
@@ -2517,40 +2595,17 @@ index 99e25cbd..173c93ab 100644
 +                    }
 +                }
  
--    if (use_gqa_opt && gqa_ratio > 4) {
--        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 8>(ctx, dst);
--        return;
--    }
-+                float partial_dot =
-+                    q_reg[0] * s_K[r][lane] +
-+                    q_reg[1] * s_K[r][lane + 32] +
-+                    q_reg[2] * s_K[r][lane + 64] +
-+                    q_reg[3] * s_K[r][lane + 96];
- 
--    if (use_gqa_opt && gqa_ratio > 2) {
--        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 4>(ctx, dst);
--        return;
--    }
-+                float s = warp_reduce_sum_sm30(partial_dot) * scale;
- 
--    if (use_gqa_opt && gqa_ratio > 1) {
--        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 2>(ctx, dst);
--        return;
--    }
-+                if (logit_softcap != 0.0f) {
-+                    s = logit_softcap * tanhf(s);
-+                }
- 
 -    if constexpr (DKQ <= 256) {
 -        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 1>(ctx, dst);
 -    } else {
 -        GGML_ABORT("fatal error");
 -    }
 -}
-+                s += mv;
-+                if (!isfinite(s)) {
-+                    continue;
-+                }
++                float partial_dot =
++                    q_reg[0] * s_K[r][lane] +
++                    q_reg[1] * s_K[r][lane + 32] +
++                    q_reg[2] * s_K[r][lane + 64] +
++                    q_reg[3] * s_K[r][lane + 96];
  
 -static void ggml_cuda_flash_attn_ext_mma_f16(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
 -    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
@@ -2559,9 +2614,7 @@ index 99e25cbd..173c93ab 100644
 -    const ggml_tensor * K    = dst->src[1];
 -    const ggml_tensor * V    = dst->src[2];
 -    const ggml_tensor * mask = dst->src[3];
-+                const float Mold = M;
-+                float ms = 1.0f;
-+                float vs = 1.0f;
++                float s = warp_reduce_sum_sm30(partial_dot) * scale;
  
 -    switch (Q->ne[0]) {
 -        case 64:
@@ -2656,7 +2709,12 @@ index 99e25cbd..173c93ab 100644
 -                    if (Q->ne[1] <= 4) {
 -                        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<576, 512, 16>(ctx, dst);
 -                        break;
--                    }
++                float ms = 1.0f;
++                float vs = 0.0f;
++                if (lane == 0) {
++                    if (logit_softcap != 0.0f) {
++                        s = logit_softcap * tanhf(s);
+                     }
 -                    ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<576, 512, 4>(ctx, dst);
 -                    break;
 -                }
@@ -2665,19 +2723,23 @@ index 99e25cbd..173c93ab 100644
 -                        if (K->ne[1] <= 16384) {
 -                            ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<576, 512, 16>(ctx, dst);
 -                            break;
--                        }
++                    s += mv;
++                    if (isfinite(s)) {
++                        const float Mold = M;
++                        if (s > M) {
++                            M  = s;
++                            ms = expf(Mold - M);
++                            vs = 1.0f;
++                        } else {
++                            ms = 1.0f;
++                            vs = expf(s - M);
+                         }
 -                        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<576, 512, 32>(ctx, dst);
 -                        break;
--                    }
++                        S = S * ms + vs;
+                     }
 -                    ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<576, 512, 4>(ctx, dst);
 -                    break;
-+                if (s > M) {
-+                    M  = s;
-+                    ms = expf(Mold - M);
-+                    vs = 1.0f;
-+                } else {
-+                    ms = 1.0f;
-+                    vs = expf(s - M);
                  }
 -                // Volta:
 -                ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<576, 512, 4>(ctx, dst);
@@ -2686,7 +2748,8 @@ index 99e25cbd..173c93ab 100644
 -            } else {
 -                ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<576, 512,  4>(ctx, dst);
 +
-+                S = S * ms + vs;
++                ms = warp_bcast_lane0(ms);
++                vs = warp_bcast_lane0(vs);
 +
 +                o_acc[0] = o_acc[0] * ms + vs * s_V[r][lane];
 +                o_acc[1] = o_acc[1] * ms + vs * s_V[r][lane + 32];
@@ -2780,7 +2843,8 @@ index 99e25cbd..173c93ab 100644
 -}
 +    if (valid_q) {
 +        char * dst_ptr = dst_base + batch * d_nb3 + q_idx * d_nb2 + head_q * d_nb1;
-+        const float inv_S = (S > 0.0f && isfinite(S)) ? (1.0f / S) : 0.0f;
++        const float inv_S = (lane == 0 && S > 0.0f && isfinite(S)) ? (1.0f / S) : 0.0f;
++        const float inv_S_bcast = warp_bcast_lane0(inv_S);
  
 -static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
 -    const ggml_tensor * Q = dst->src[0];
@@ -2799,7 +2863,7 @@ index 99e25cbd..173c93ab 100644
 +        for (int i = 0; i < 4; ++i) {
 +            const int d = lane + i * 32;
 +            if (d < DV) {
-+                float out_v = o_acc[i] * inv_S;
++                float out_v = o_acc[i] * inv_S_bcast;
 +                *(float *)(dst_ptr + d * d_nb0) = isfinite(out_v) ? out_v : 0.0f;
 +            }
          }
@@ -2868,18 +2932,12 @@ index 99e25cbd..173c93ab 100644
 +        return;
      }
 -}
--
+ 
 -static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const ggml_tensor * dst) {
 -#ifndef FLASH_ATTN_AVAILABLE
 -    GGML_UNUSED(device); GGML_UNUSED(dst);
 -    return BEST_FATTN_KERNEL_NONE;
 -#endif// FLASH_ATTN_AVAILABLE
- 
--    const ggml_tensor * KQV   = dst;
--    const ggml_tensor * Q     = dst->src[0];
--    const ggml_tensor * K     = dst->src[1];
--    const ggml_tensor * V     = dst->src[2];
--    const ggml_tensor * mask  = dst->src[3];
 +    float slope = 1.0f;
 +    if (max_bias > 0.0f) {
 +        const uint32_t n_head_log2 = 1u << (uint32_t) floorf(log2f((float) n_heads_q));
@@ -2890,15 +2948,21 @@ index 99e25cbd..173c93ab 100644
 +            : powf(m1, 2 * (head_q - n_head_log2) + 1);
 +    }
  
--    const int gqa_ratio = Q->ne[2] / K->ne[2];
--    GGML_ASSERT(Q->ne[2] % K->ne[2] == 0);
+-    const ggml_tensor * KQV   = dst;
+-    const ggml_tensor * Q     = dst->src[0];
+-    const ggml_tensor * K     = dst->src[1];
+-    const ggml_tensor * V     = dst->src[2];
+-    const ggml_tensor * mask  = dst->src[3];
 +    const char * q_ptr = Q_base + batch * q_nb3 + head_q * q_nb2 + q_idx * q_nb1;
  
--    float max_bias = 0.0f;
--    memcpy(&max_bias, (const float *) KQV->op_params + 1, sizeof(float));
+-    const int gqa_ratio = Q->ne[2] / K->ne[2];
+-    GGML_ASSERT(Q->ne[2] % K->ne[2] == 0);
 +    float q_reg[MAX_D_PER_THREAD];
 +    float o_acc[MAX_D_PER_THREAD];
  
+-    float max_bias = 0.0f;
+-    memcpy(&max_bias, (const float *) KQV->op_params + 1, sizeof(float));
+-
 -    // The effective batch size for the kernel can be increased by gqa_ratio.
 -    // The kernel versions without this optimization are also used for ALiBi, if there is no mask, or if the KV cache is not padded,
 -    bool gqa_opt_applies = gqa_ratio >= 2 && mask && max_bias == 0.0f && K->ne[1] % FATTN_KQ_STRIDE == 0;
@@ -3061,37 +3125,39 @@ index 99e25cbd..173c93ab 100644
 -    if (amd_mfma_available(cc) && Q->ne[0] != 40 && Q->ne[0] != 72) {
 -        if ((Q->ne[0] <= 64 && Q->ne[1] * gqa_ratio_eff > 8)) {
 -            return BEST_FATTN_KERNEL_MMA_F16;
-+        float s = warp_reduce_sum_sm30(partial_dot) * scale;
-+
-+        if (logit_softcap != 0.0f) {
-+            s = logit_softcap * tanhf(s);
-         }
+-        }
 -        if ((Q->ne[0] <= 128 && Q->ne[1] * gqa_ratio_eff > 16)) {
 -            return BEST_FATTN_KERNEL_MMA_F16;
-+
-+        s += mv;
-+        if (!isfinite(s)) {
-+            continue;
-         }
+-        }
 -        if ((Q->ne[0] <= 256 && Q->ne[1] * gqa_ratio_eff > 64)) {
 -            return BEST_FATTN_KERNEL_MMA_F16;
++        float s = warp_reduce_sum_sm30(partial_dot) * scale;
 +
-+        const float Mold = M;
 +        float ms = 1.0f;
-+        float vs = 1.0f;
-+
-+        if (s > M) {
-+            M  = s;
-+            ms = expf(Mold - M);
-+            vs = 1.0f;
-+        } else {
-+            ms = 1.0f;
-+            vs = expf(s - M);
++        float vs = 0.0f;
++        if (lane == 0) {
++            if (logit_softcap != 0.0f) {
++                s = logit_softcap * tanhf(s);
++            }
++            s += mv;
++            if (isfinite(s)) {
++                const float Mold = M;
++                if (s > M) {
++                    M  = s;
++                    ms = expf(Mold - M);
++                    vs = 1.0f;
++                } else {
++                    ms = 1.0f;
++                    vs = expf(s - M);
++                }
++                S = S * ms + vs;
++            }
          }
 -        if (Q->ne[0] > 256 && gqa_opt_applies && Q->ne[1] * gqa_ratio_eff > 128) {
 -            return BEST_FATTN_KERNEL_MMA_F16;
 +
-+        S = S * ms + vs;
++        ms = warp_bcast_lane0(ms);
++        vs = warp_bcast_lane0(vs);
 +
 +        const char * v_ptr = v_head_ptr + kv_idx * v_nb1;
 +#pragma unroll
@@ -3109,7 +3175,8 @@ index 99e25cbd..173c93ab 100644
 -        return BEST_FATTN_KERNEL_MMA_F16;
 -    }
 +    char * dst_ptr = dst_base + batch * d_nb3 + q_idx * d_nb2 + head_q * d_nb1;
-+    const float inv_S = (S > 0.0f && isfinite(S)) ? (1.0f / S) : 0.0f;
++    const float inv_S = (lane == 0 && S > 0.0f && isfinite(S)) ? (1.0f / S) : 0.0f;
++    const float inv_S_bcast = warp_bcast_lane0(inv_S);
  
 -    // If there are no tensor cores available, use the generic tile kernel:
 -    if (can_use_vector_kernel) {
@@ -3127,7 +3194,7 @@ index 99e25cbd..173c93ab 100644
 +    for (int i = 0; i < MAX_D_PER_THREAD; ++i) {
 +        const int d = lane + i * 32;
 +        if (d < DV) {
-+            float out_v = o_acc[i] * inv_S;
++            float out_v = o_acc[i] * inv_S_bcast;
 +            *(float *)(dst_ptr + d * d_nb0) = isfinite(out_v) ? out_v : 0.0f;
          }
      }
