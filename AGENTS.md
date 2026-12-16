@@ -11,6 +11,7 @@ When modifying kernels, patches, or build configurations, strictly respect these
 * **No DP4A Instructions:** `sm_30` lacks `__dp4a`. Do not enable `MMQ` kernels.
 * **No CUDA Graphs:** Keep `-DGGML_CUDA_GRAPHS=OFF` (CUDA 10.2 incompatibility and CPU-offload layer streaming).
 * **Shared Memory Limit:** 48 KB per SM. Always pad shared memory tiles (e.g., `16x129`) to prevent 32-way bank conflicts.
+* **Register Pressure (`D > 128`):** Do **NOT** wrap `128 < D <= 256` into shared-memory tiles (`TILE_KV = 8` doubles `__syncthreads()` barriers and causes register spilling on `sm_30`). Keep `D > 128` on the barrier-free register path.
 * **Warp-Level Synchronization:** Use `__shfl_xor_sync(0xffffffff, val, offset)` for CUDA 9+ compatibility and avoid `constexpr __device__` functions.
 
 ## 2. Repository Structure & Patch Workflow
@@ -19,14 +20,15 @@ This repository does not host full upstream source trees; it applies curated pat
 
 * `patches/llama/` - Patches for `llama.cpp` (pinned commit `9fba51d2c`):
   * `01-llama-sm30-cuda102.patch`: C++14 backports, `nv_bfloat16` emulation in `vendors/cuda.h`, `cublasSgemm` redirections, and safe stubs for unsupported kernels (`allreduce`, `mmq`, `mmf`, `gated-delta-net-mma`, `lightning-indexer`, `fattn-tile`).
-  * `02-llama-sm30-fattn-fp32.patch`: Custom warp-shuffle FP32 FlashAttention kernel in `ggml/src/ggml-cuda/fattn.cu` (tiled kernel for `D <= 128` + register fallback up to `D <= 256`).
+  * `02-llama-sm30-fattn-fp32.patch`: Custom warp-shuffle FP32 FlashAttention kernel in `ggml/src/ggml-cuda/fattn.cu` (`16x129` tiled kernel with `float4`/`half2` loads and `__syncthreads_or` causal tile skipping for `D <= 128`, plus a barrier-free register path up to `D <= 256`).
   * `03-cmake-exclude-legacy-fattn.patch`: Excludes `template-instances/*.cu` files from `CMakeLists.txt` to speed up compilation and reduce binary size.
 * `patches/sd/` - Patches for `stable-diffusion.cpp` (pinned commit `0f8a467`, submodule `ggml` at `d803c238`):
   * `01-sd-f32-attention-cuda14.patch`: Sets `CUDA_STANDARD 14` and modifies `ggml_ext_attention_ext` in `src/core/ggml_extend.cpp` to keep K/V tensors in **FP32** when `!sd_backend_supports_cuda_mma(backend) && !sd_backend_is_cpu(backend)` to prevent FP16 overflows in DiT models.
   * `02-ggml-cuda-sm30-fattn-fp32.patch`: C++14 backports and `ggml-cuda/fattn.cu` FP32 FlashAttention kernel for the embedded `ggml` submodule.
   * `03-cmake-exclude-legacy-fattn.patch`: Excludes `template-instances/*.cu` from `src/ggml-cuda/CMakeLists.txt`.
 * `docker/` - Multi-stage Dockerfiles (`Dockerfile.base`, `Dockerfile.llama`, `Dockerfile.sd`).
-* `docs/` - User guides for diffusion tuning (`SD_TUNING_KEPLER.md`) and Xid 8 watchdog recovery (`TROUBLESHOOTING.md`).
+* `benchmark.sh` & `benchmark_sd.sh` - Reproducible benchmark suites for LLM (`llama-bench`) and DiT diffusion (`sd-cli`).
+* `docs/` - Technical architecture (`KERNEL_ARCHITECTURE.md`), diffusion tuning (`SD_TUNING_KEPLER.md`), and Xid 8 watchdog recovery (`TROUBLESHOOTING.md`).
 
 ## 3. Coding & Patch Conventions
 

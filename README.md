@@ -44,6 +44,9 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 | Resolution | Steps | Precision / Offload Setup | Speed | Total Time | Peak VRAM |
 | :--- | :---: | :--- | :---: | :---: | :---: |
 | `160x256` (2× `512` refs) | 8 (Turbo) | FP32 FA ON, `--offload-to-cpu`, VLM/VAE on CPU | ~29.5 s/it | 341 s (~5.7 min) | **3452 MiB** / 4039 MiB |
+| `384x384` (1× `512` ref) | 8 (Turbo) | FP32 FA ON, `prefix_cache=f32`, VLM/VAE on CPU | 97.9 s/it | 1022 s (~17.0 min) | **247.9 MB** (compute) |
+| `512x512` (1× `512` ref) | 8 (Turbo) | FA OFF (`cublasSgemm`), `prefix_cache=f32` | **76.1 s/it** | **1018 s (~17.0 min)** | 464.5 MB (compute) |
+| `512x512` (1× `512` ref) | 8 (Turbo) | FP32 FA ON, `prefix_cache=f32` | 242.8 s/it | 2433 s (~40.5 min) | **431.7 MB** (compute) |
 
 ### 2. LLM Inference (`llama-bench` — `9fba51d2c`)
 
@@ -51,19 +54,19 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 
 | Test | FlashAttention OFF (`-fa 0`) | FP32 FlashAttention ON (`-fa 1`) | Notes |
 | :--- | :---: | :---: | :--- |
-| **Prompt Processing (`pp512`)** | **29.81 t/s** | 26.84 t/s | `cuBLAS` GEMM vs. warp-shuffle kernel |
-| **Prompt Processing (`pp2048`)** | **29.21 t/s** | 19.23 t/s | `FA ON` avoids quadratic VRAM growth |
-| **Token Generation (`tg128`)** | 1.60 t/s | 1.60 t/s | Latency-bound on `sm_30` (no `DP4A` / CUDA Graphs) |
-| **Peak VRAM (`-c 4096`)** | 3118 MiB | **3012 MiB** | **Saves 106 MiB VRAM** at 4K context |
+| **Prompt Processing (`pp512`)** | **29.81 t/s** | 26.89 t/s | `cuBLAS` GEMM vs. warp-shuffle kernel |
+| **Prompt Processing (`pp2048`)** | **29.22 t/s** | 19.26 t/s | `FA ON` avoids quadratic VRAM growth |
+| **Token Generation (`tg128`)** | 1.61 t/s | 1.60 t/s | Latency-bound on `sm_30` (no `DP4A` / CUDA Graphs) |
+| **Peak VRAM (`-c 4096`)** | 3114 MiB | **3008 MiB** | **Saves 106 MiB VRAM** at 4K context |
 
 #### B. CPU (`-ngl 0`) vs. Hybrid GPU Offload (`-fa 1`)
 
 | Model | Size | Mode | `pp512` (Prefill) | `tg128` (Generation) |
 | :--- | :---: | :--- | :---: | :---: |
-| **Qwen3.5-4B (`Q6_K`)** | 3.27 GiB | CPU Only (`-ngl 0`) | 27.37 t/s | **4.03 t/s** |
-| **Qwen3.5-4B (`Q6_K`)** | 3.27 GiB | Hybrid GPU (`-ngl 24`) | **27.68 t/s** | 1.62 t/s |
-| **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | CPU Only (`-ngl 0`) | 6.74 t/s | **3.25 t/s** |
-| **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | Hybrid GPU (`-ngl 20`) | **6.76 t/s** | 1.27 t/s |
+| **Qwen3.5-4B (`Q6_K`)** | 3.27 GiB | CPU Only (`-ngl 0`) | 27.38 t/s | **5.15 t/s** |
+| **Qwen3.5-4B (`Q6_K`)** | 3.27 GiB | Hybrid GPU (`-ngl 24`) | **27.76 t/s** | 1.63 t/s |
+| **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | CPU Only (`-ngl 0`) | 10.67 t/s | **4.25 t/s** |
+| **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | Hybrid GPU (`-ngl 20`) | **10.70 t/s** | 1.39 t/s |
 
 > **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions and hardware CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`), adding per-token dequantization and kernel-launch overhead at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impractical or impossible on legacy CPUs.
 
@@ -73,14 +76,17 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 
 ```text
 .
+├── AGENTS.md                 # Machine-readable architecture constraints & patch rules for AI agents
 ├── build.sh                  # Automated build helper for base, llama, and sd images
 ├── benchmark.sh              # Reproducible benchmark suite for llama-bench & VRAM tracking
+├── benchmark_sd.sh           # Reproducible diffusion benchmark suite for Qwen-Image 2.1 Turbo
 ├── docker/
 │   ├── Dockerfile.base       # Ubuntu 18.04 + GCC 7/9 + CUDA 10.2 + CMake 3.28 builder image
-│   ├── Dockerfile.llama      # Minimal runtime image for llama-cli, llama-bench & llama-server
+│   ├── Dockerfile.llama      # Minimal runtime image for llama-cli, llama-bench & llama-server (with OpenSSL)
 │   └── Dockerfile.sd         # Minimal runtime image for sd-cli
 ├── docs/
-│   ├── SD_TUNING_KEPLER.md   # Deep-dive tuning guide for DiT models on 4 GB sm_30 GPUs
+│   ├── KERNEL_ARCHITECTURE.md # Deep-dive into sm_30 FP32 FlashAttention tiling & register dispatch
+│   ├── SD_TUNING_KEPLER.md   # Tuning guide & FA trade-offs for DiT models on 4 GB sm_30 GPUs
 │   └── TROUBLESHOOTING.md    # Fixing NVRM: Xid 8 GPU watchdog timeouts & Optimus isolation
 └── patches/
     ├── llama/                # llama.cpp (9fba51d2c) sm_30 CUDA 10.2 & FP32 FlashAttention patches
@@ -165,6 +171,26 @@ docker run --rm -d --runtime=nvidia \
   -fa on
 ```
 
+#### HTTPS / TLS Mode (`llama-server` with OpenSSL)
+```bash
+openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem -days 365 -nodes -subj "/CN=localhost"
+
+docker run --rm -d --runtime=nvidia \
+  -p 8443:8443 \
+  -v /path/to/models:/models \
+  -v /tmp:/certs \
+  --entrypoint llama-server \
+  kepler-llama:fa \
+  -m /models/Qwen3.5-4B-Q4_K_M.gguf \
+  --host 0.0.0.0 \
+  --port 8443 \
+  --ssl-key-file /certs/key.pem \
+  --ssl-cert-file /certs/cert.pem \
+  -ngl 99 \
+  -c 4096 \
+  -fa on
+```
+
 ---
 
 ## Practical Tips & Known Limitations
@@ -174,7 +200,7 @@ docker run --rm -d --runtime=nvidia \
 * **No Hardware FP16 / Tensor Cores:** `GGML_CUDA_F16` is intentionally disabled (`OFF`) because emulated FP16 is slower than native FP32 on Kepler `sm_30`. Models quantized in FP8 or INT8 tensorwise formats will fall back to F16/F32 conversion at load time.
 * **No CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`):** Disabled due to CUDA 10.2 compatibility and CPU-offload layer streaming.
 * **When to Enable FlashAttention (`-fa`):**
-  * **`sd-cli` (Diffusion / DiT):** Always keep `--flash-attn diffusion=on` enabled—required to fit Qwen-Image 2.1 inside 4 GB VRAM.
+  * **`sd-cli` (Diffusion / DiT):** Use `--flash-attn diffusion=off` for maximum speed at `<= 512x512` (leveraging assembly `cublasSgemm`), and `--flash-attn diffusion=on` at higher resolutions or multi-reference setups to maintain `O(N)` VRAM usage (see [`docs/SD_TUNING_KEPLER.md`](docs/SD_TUNING_KEPLER.md)).
   * **`llama.cpp`:** Use `-fa on` when maximizing context length (`-c 4096+`) within 4 GB VRAM; use `-fa off` for maximum prompt-processing throughput on shorter contexts. For pure CPU inference on 4-core Ivy Bridge CPUs (like the i7-3632QM), pinning `-t 4` (physical cores) typically outperforms 8-thread Hyper-Threading on memory-bound token generation.
 * **Supported Image Formats (`sd-cli`):** WebP and WebM support is disabled at compile time (`-DSD_WEBP=OFF -DSD_WEBM=OFF`); use standard **PNG** or **JPEG** inputs.
 

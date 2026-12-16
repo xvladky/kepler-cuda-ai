@@ -74,3 +74,12 @@ Benchmarks on **Qwen-Image 2.1 Turbo** (`512x512`, `8` steps, `qwen_image_2_1_pr
 | **`--flash-attn on`** | **431.68 MB** (-32.8 MB) | 413.68 s/it | 243.68 s/it | Prevents `O(N^2)` VRAM spikes at higher resolutions |
 
 At moderate resolutions (`<= 512x512`), `--flash-attn off` leverages NVIDIA's hand-tuned assembly `cublasSgemm` routines for higher throughput while fitting within 4 GB VRAM. At higher resolutions or with multiple high-res reference images, `--flash-attn on` keeps attention memory linear (`O(N)`) and prevents out-of-memory failures.
+
+### Resolution Scaling & SFU Bottleneck Analysis (`384x384` vs. `512x512`)
+
+In multimodal DiT edit mode (`Qwen-Image 2.1` with a matching-resolution reference image), the total attention token sequence length is $N = N_{\text{latent}} + N_{\text{ref}} + N_{\text{text}}$:
+* **`384x384` (`97.86 s/it`):** $576 + 576 + 80 \approx 1,232$ tokens.
+* **`512x512` (`242.75 s/it`):** $1,024 + 1,024 + 80 \approx 2,128$ tokens ($1.78\times$ pixel count, but $(2128 / 1232)^2 \approx \mathbf{2.98\times}$ attention operations due to $O(N^2)$ scaling).
+
+#### Planned Next-Step Optimization: SFU Reduction & 4-Way KV Unrolling
+On Kepler `sm_30`, Special Function Units (SFUs executing `expf()`) are limited to **32 operations per clock per SMX** (versus 192 FP32 ALU cores). Currently, all 32 lanes in a warp redundantly compute identical scalar `expf()` values per KV row, and rescale `o_acc` on every single KV step. Computing `expf()` exclusively on `lane == 0` (broadcasting via `__shfl_sync`) and unrolling 4 KV rows per online-softmax rescaling step for unmasked DiT attention (`mask_base == nullptr`) reduces SFU pressure by up to **32×** and accumulator rescaling overhead by **4×**.

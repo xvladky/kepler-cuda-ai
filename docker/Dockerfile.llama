@@ -26,6 +26,7 @@ RUN mkdir -p build && cd build && \
       -DBUILD_SHARED_LIBS=OFF \
       -DLLAMA_BUILD_TESTS=OFF -DLLAMA_ALL_WARNINGS=OFF -DCMAKE_CXX_FLAGS="-w" \
       -DLLAMA_BUILD_SERVER=ON \
+      -DLLAMA_OPENSSL=ON \
       -DLLAMA_USE_PREBUILT_UI=ON && \
     cmake --build . --target llama-cli llama-quantize llama-bench llama-server -j$(nproc)
 
