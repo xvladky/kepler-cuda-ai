@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y \
     && add-apt-repository -y ppa:ubuntu-toolchain-r/test \
     && apt-get update && apt-get install -y \
     build-essential gcc-7 g++-7 gcc-9 g++-9 \
-    git wget ca-certificates libcurl4-openssl-dev libxml2 ccache \
+    git wget ca-certificates libcurl4-openssl-dev libssl-dev libxml2 ccache \
     && rm -rf /var/lib/apt/lists/*
 
 # Nastavime GCC 9 ako predvoleny pre C++17, ale pre CUDA nechame GCC 7

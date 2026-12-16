@@ -10,6 +10,8 @@ RUN git apply --whitespace=nowarn /patches/01-llama-sm30-cuda102.patch && \
     git apply --whitespace=nowarn /patches/02-llama-sm30-fattn-fp32.patch && \
     git apply --whitespace=nowarn /patches/03-cmake-exclude-legacy-fattn.patch
 
+RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev && rm -rf /var/lib/apt/lists/*
+
 RUN mkdir -p build && cd build && \
     cmake .. \
       -DGGML_CUDA=ON \

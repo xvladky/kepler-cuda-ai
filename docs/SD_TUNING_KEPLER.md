@@ -78,3 +78,15 @@ docker run --rm -it --runtime=nvidia \
   ```bash
   cat /path/to/models/*.gguf > /dev/null
   ```
+
+---
+
+## 5. Benchmark Comparison: `--flash-attn on` vs. `--flash-attn off`
+
+Measured on **NVIDIA GeForce GT 740M (4 GB DDR3 VRAM)** using `./benchmark_sd.sh` (`Qwen-Image 2.1 Turbo Q3_K_XL` + `Qwen3-VL-8B Q2_K`, `8` Euler steps, `--cfg-scale 1.0`, `qwen_image_2_1_prefix_cache_type=f32`):
+
+| Resolution | FlashAttention | Compute Buffer VRAM | Step 1 (Cold) | Step 2+ (Steady) | Best Use Case |
+| :---: | :---: | :---: | :---: | :---: | :--- |
+| **`512x512`** | **`off`** | 464.48 MB | 159.07 s/it | **76.14 s/it** | Fastest throughput at `<= 512x512` (uses assembly `cublasSgemm`) |
+| **`512x512`** | **`on`** | **431.68 MB** (-32.8 MB) | 411.80 s/it | 242.75 s/it | Prevents `O(N^2)` VRAM spikes at higher resolutions |
+| **`384x384`** | **`on`** | **247.86 MB** | 174.69 s/it | **98.17 s/it** | Fast, ultra-low VRAM footprint for rapid iteration |

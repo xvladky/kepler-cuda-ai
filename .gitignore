@@ -16,3 +16,4 @@ output*.png
 .DS_Store
 *.swp
 *~
+sd_benchmark_*/

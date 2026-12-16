@@ -28,7 +28,7 @@ This repository bridges that gap by backporting modern C++17 and CUDA 11+ infere
 3. **Custom `sm_30` FlashAttention Kernel (`fattn.cu`):**
    * Replaces the unsupported `GGML_OP_FLASH_ATTN_EXT` stub with a bank-conflict-padded (`16x129`) tiled warp-level CUDA kernel designed for `sm_30` without Tensor Cores.
    * Uses warp-level shuffle intrinsics (`__shfl_xor_sync`) and FP32 Online Softmax, supporting Grouped-Query Attention (GQA), ALiBi slopes, and logit softcapping.
-   * Implements Shared-Memory Tiling (`TILE_KV=16`) for `head_dim <= 128`, plus a register-based fallback up to `head_dim <= 256`, with full 4D tensor striding (`nb0..nb3`) required by sliced/non-contiguous tensors in modern DiT architectures.
+   * Implements Shared-Memory Tiling (`TILE_KV=16`, `float4`/`half2` vectorized loads, `__syncthreads_or` causal tile skipping) for `head_dim <= 128`, plus a barrier-free register path up to `head_dim <= 256`, with full 4D tensor striding (`nb0..nb3`). See [`docs/KERNEL_ARCHITECTURE.md`](docs/KERNEL_ARCHITECTURE.md) for deep-dive details.
 4. **Precision & Overflow Handling (FP32 Compute):**
    * **`stable-diffusion.cpp`:** Keeps Key and Value (K/V) tensors in FP32 on backends without hardware MMA (`!sd_backend_supports_cuda_mma`) and clamps outputs to `±65504`, avoiding half-precision activation overflows in Qwen-Image 2.1 while maintaining O(N) memory complexity.
    * **`llama.cpp`:** Keeps the KV cache in FP16 by default to conserve 4 GB VRAM, converting to FP32 on the fly inside the attention kernel for stable accumulation (optional `-ctk f32 -ctv f32` is also supported).
@@ -182,7 +182,9 @@ docker run --rm -d --runtime=nvidia \
 
 ## Project Status & B2B Inquiries
 
-This repository is published as a **feature-complete reference implementation** ("as-is"). To keep focus on new R&D projects across other technical domains, **GitHub Issues and free community support are disabled**—the provided patches, Dockerfiles, and documentation are self-contained for experienced engineers.
+This repository is published as a feature-complete reference implementation ("as-is"). To keep focus on new R&D projects across other technical domains, GitHub Issues and free community support are disabled—the provided patches, Dockerfiles, and documentation are self-contained for experienced engineers or **AI-assisted workflows** (see [`AGENTS.md`](AGENTS.md) for machine-readable architecture rules, toolchain constraints, and patch conventions).
+
+While built and tested on Linux, the setup runs out of the box on **Windows via WSL2** with Docker and the legacy `470.xx` NVIDIA driver, and AI coding agents can readily adapt the standalone patches and CMake flags for native Windows (MSVC + CUDA 10.2) builds.
 
 * **B2B Consulting & Custom Engineering:** Available for commercial consulting, custom R&D, and contract engineering (including low-level CUDA/C++ optimization, constrained-hardware AI inference, and systems engineering). For business inquiries, reach out via the contact details on my [GitHub profile](https://github.com/xvladky/).
 
