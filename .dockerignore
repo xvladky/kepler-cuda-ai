@@ -1,0 +1,11 @@
+.git/
+.upstream_work/
+old/
+models/
+build/
+*.tar
+*.tar.gz
+benchmark_results_*.md
+sd_benchmark_*/
+bench.log
+output*.png

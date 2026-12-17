@@ -10,7 +10,12 @@ RUN git apply --whitespace=nowarn /patches/01-llama-sm30-cuda102.patch && \
     git apply --whitespace=nowarn /patches/02-llama-sm30-fattn-fp32.patch && \
     git apply --whitespace=nowarn /patches/03-cmake-exclude-legacy-fattn.patch
 
-RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev && rm -rf /var/lib/apt/lists/*
+RUN wget -q https://openssl.org/source/openssl-3.0.15.tar.gz -O /tmp/openssl.tar.gz && \
+    tar -xzf /tmp/openssl.tar.gz -C /tmp && \
+    cd /tmp/openssl-3.0.15 && \
+    ./Configure linux-x86_64 no-shared no-tests --prefix=/usr/local/openssl-3 --libdir=lib && \
+    make -j$(nproc) && make install_sw && \
+    rm -rf /tmp/openssl.tar.gz /tmp/openssl-3.0.15
 
 RUN mkdir -p build && cd build && \
     cmake .. \
@@ -27,6 +32,8 @@ RUN mkdir -p build && cd build && \
       -DLLAMA_BUILD_TESTS=OFF -DLLAMA_ALL_WARNINGS=OFF -DCMAKE_CXX_FLAGS="-w" \
       -DLLAMA_BUILD_SERVER=ON \
       -DLLAMA_OPENSSL=ON \
+      -DOPENSSL_ROOT_DIR=/usr/local/openssl-3 \
+      -DOPENSSL_USE_STATIC_LIBS=ON \
       -DLLAMA_USE_PREBUILT_UI=ON && \
     cmake --build . --target llama-cli llama-quantize llama-bench llama-server -j$(nproc)
 
