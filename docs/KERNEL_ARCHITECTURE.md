@@ -83,3 +83,7 @@ In multimodal DiT edit mode (`Qwen-Image 2.1` with a matching-resolution referen
 
 #### SFU Reduction & 4-Way KV Unrolling (Implemented)
 On Kepler `sm_30`, Special Function Units (SFUs executing `expf()`) are limited to **32 operations per clock per SMX** (versus 192 FP32 ALU cores). Currently, all 32 lanes in a warp redundantly compute identical scalar `expf()` values per KV row, and rescale `o_acc` on every single KV step. Computing `expf()` exclusively on `lane == 0` (broadcasting via `__shfl_sync`) and unrolling 4 KV rows per online-softmax rescaling step for unmasked DiT attention (`mask_base == nullptr`) reduces SFU pressure by up to **32×** and accumulator rescaling overhead by **4×**.
+
+### GQA-4 KV-Tile Sharing & Ballot Mask Precomputation
+* **GQA-4 Shared KV Path (`flash_attn_ext_sm30_gqa4_tiled128_kernel`):** When the GQA ratio is divisible by 4 (`rk2 % 4 == 0`, e.g., `Qwen3-4B` and `Qwen3-8B` with 32 Q heads and 8 KV heads), each 4-warp block processes **4 GQA query heads of a single query token simultaneously**, loading `K` and `V` tiles (`TILE_KV = 20`, `20.15 KB` SMEM) once instead of 4× from 128-bit DDR3 VRAM.
+* **Warp-Ballot Mask Precomputation (`__ballot_sync`):** Instead of reading mask values from global VRAM on every KV step, each warp scans its mask row via `__ballot_sync` at block entry to compute `first_kv`, `last_kv`, and `all_zero_mask`, enabling early loop termination (`kv_start <= last_kv`) and unmasked 4-way unrolled execution across all off-diagonal causal tiles.
