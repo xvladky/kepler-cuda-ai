@@ -9,7 +9,7 @@ When modifying kernels, patches, or build configurations, strictly respect these
 * **CUDA Toolkit & C++ Standard:** Target `nvcc` from **CUDA 10.2** with `-DCMAKE_CUDA_ARCHITECTURES=30` and **C++14** (`CUDA_STANDARD 14`). Do **NOT** introduce C++17 constructs (`if constexpr`, fold expressions, structured bindings, `std::is_same_v`, `std::size`, or `<charconv>`) in `.cu` or `.cuh` files.
 * **No Tensor Cores or Hardware FP16:** `sm_30` lacks `mma` instructions and native FP16 ALUs. Emulated FP16 is slower than FP32. Keep `GGML_CUDA_F16=OFF` and perform attention and GEMM accumulation in **FP32** (`cublasSgemm`).
 * **No DP4A Instructions:** `sm_30` lacks `__dp4a`. Do not enable `MMQ` kernels.
-* **No CUDA Graphs:** Keep `-DGGML_CUDA_GRAPHS=OFF` (CUDA 10.2 incompatibility and CPU-offload layer streaming).
+* **CUDA Graphs (`sm_30` + CUDA 10.2):** Supported in `llama.cpp` (`-DGGML_CUDA_GRAPHS=ON`) by lowering the architecture guard to `cc >= 300` and using C++14 loops in `ggml-cuda.cu` (uses CUDA 10.2's 4-argument `cudaGraphExecUpdate`). Keep `-DGGML_CUDA_GRAPHS=OFF` in `stable-diffusion.cpp` due to dynamic CPU layer streaming.
 * **Shared Memory Limit:** 48 KB per SM. Always pad shared memory tiles (e.g., `16x129`) to prevent 32-way bank conflicts.
 * **Register Pressure (`D > 128`):** Do **NOT** wrap `128 < D <= 256` into shared-memory tiles (`TILE_KV = 8` doubles `__syncthreads()` barriers and causes register spilling on `sm_30`). Keep `D > 128` on the barrier-free register path.
 * **Warp-Level Synchronization:** Use `__shfl_xor_sync(0xffffffff, val, offset)` for CUDA 9+ compatibility and avoid `constexpr __device__` functions.

@@ -22,7 +22,7 @@ RUN mkdir -p build && cd build && \
       -DGGML_CUDA=ON \
       -DGGML_CUDA_F16=OFF \
       -DGGML_CUDA_FA=ON \
-      -DGGML_CUDA_GRAPHS=OFF \
+      -DGGML_CUDA_GRAPHS=ON \
       -DCMAKE_CUDA_STANDARD=14 \
       -DCMAKE_CUDA_STANDARD_REQUIRED=OFF \
       -DCMAKE_CUDA_ARCHITECTURES=30 \

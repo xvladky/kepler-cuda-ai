@@ -57,7 +57,7 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 | :--- | :---: | :---: | :--- |
 | **Prompt Processing (`pp512`)** | **29.81 t/s** | 26.89 t/s | `cuBLAS` GEMM vs. warp-shuffle kernel |
 | **Prompt Processing (`pp2048`)** | **29.22 t/s** | 19.26 t/s | `FA ON` avoids quadratic VRAM growth |
-| **Token Generation (`tg128`)** | 1.61 t/s | 1.60 t/s | Latency-bound on `sm_30` (no `DP4A` / CUDA Graphs) |
+| **Token Generation (`tg128`)** | 1.61 t/s | 1.60 t/s | ALU-bound on `sm_30` (software K-quant dequant without `DP4A`) |
 | **Peak VRAM (`-c 4096`)** | 3114 MiB | **3008 MiB** | **Saves 106 MiB VRAM** at 4K context |
 
 #### B. CPU (`-ngl 0`) vs. Hybrid GPU Offload (`-fa 1`)
@@ -69,7 +69,10 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 | **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | CPU Only (`-ngl 0`) | 10.67 t/s | **4.25 t/s** |
 | **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | Hybrid GPU (`-ngl 20`) | **10.70 t/s** | 1.39 t/s |
 
-> **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions and hardware CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`), adding per-token dequantization and kernel-launch overhead at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impossible on legacy CPUs.
+| **Qwen3-4B (`Q4_K_M`)** | 2.32 GiB | CPU Only (`-ngl 0 -t 4`) | 14.56 t/s | **7.55 t/s** |
+| **Qwen3-4B (`Q4_K_M`)** | 2.32 GiB | Full GPU (`-ngl 99 -fa 0`) | **29.34 t/s** | 1.68 t/s |
+
+> **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions (even with CUDA 10.2 CUDA Graphs active), adding heavy software K-quant dequantization overhead per token at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impossible on legacy CPUs.
 
 ---
 
@@ -199,7 +202,7 @@ docker run --rm -d --runtime=nvidia \
 * **Preventing `NVRM: Xid 8` GPU Watchdog Crashes:** Long-running `sm_30` kernels without Tensor Cores can trigger driver timeouts if Xorg attaches to the GPU. See [Troubleshooting `Xid 8` & Watchdog Timeouts](docs/TROUBLESHOOTING.md) to isolate the GPU for headless compute and increase `RmWatchDogTimeout`.
 * **Reference Image Dimensions (`-r`):** Always resize or pad reference images to dimensions **divisible by 32** (e.g., `512x288`, `512x512`). Odd resolutions can cause tensor shape mismatches in the Qwen3-VL / VAE pipeline.
 * **No Hardware FP16 / Tensor Cores:** `GGML_CUDA_F16` is intentionally disabled (`OFF`) because emulated FP16 is slower than native FP32 on Kepler `sm_30`. Models quantized in FP8 or INT8 tensorwise formats will fall back to F16/F32 conversion at load time.
-* **No CUDA Graphs (`-DGGML_CUDA_GRAPHS=OFF`):** Disabled due to CUDA 10.2 compatibility and CPU-offload layer streaming.
+* **CUDA 10.2 CUDA Graphs Enabled (`-DGGML_CUDA_GRAPHS=ON`):** Backported to Kepler (`cc >= 3.0`) using CUDA 10.2's 4-argument `cudaGraphExecUpdate` API, eliminating CPU launch overhead during autoregressive decoding (`graphs reused` verified).
 * **When to Enable FlashAttention (`-fa`):**
   * **`sd-cli` (Diffusion / DiT):** Use `--flash-attn diffusion=off` for maximum speed at `<= 512x512` (leveraging assembly `cublasSgemm`), and `--flash-attn diffusion=on` at higher resolutions or multi-reference setups to maintain `O(N)` VRAM usage (see [`docs/SD_TUNING_KEPLER.md`](docs/SD_TUNING_KEPLER.md)).
   * **`llama.cpp`:** Use `-fa on` when maximizing context length (`-c 4096+`) within 4 GB VRAM; use `-fa off` for maximum prompt-processing throughput on shorter contexts. For pure CPU inference on 4-core Ivy Bridge CPUs (like the i7-3632QM), pinning `-t 4` (physical cores) typically outperforms 8-thread Hyper-Threading on memory-bound token generation.

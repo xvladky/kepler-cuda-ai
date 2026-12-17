@@ -3583,7 +3583,7 @@ index ae2374cbc..a37762b8c 100644
      // the warp is split into cols_per_warp segments of lanes_per_col lanes; each segment owns
      // one state column and reduces within itself
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 4950b9ea7..eec5a7524 100644
+index 4950b9ea7..5f5531c16 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
 @@ -79,7 +79,6 @@
@@ -3594,6 +3594,39 @@ index 4950b9ea7..eec5a7524 100644
  #include <cinttypes>
  #include <condition_variable>
  #include <cstddef>
+@@ -487,8 +486,8 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
+     void invalidate_cuda_graphs() {
+ #ifdef USE_CUDA_GRAPH
+         int n_captured = 0;
+-        for (const auto & [key, graph] : ctx.cuda_graphs) {
+-            n_captured += graph->instances.size();
++        for (const auto & kv : ctx.cuda_graphs) {
++            n_captured += kv.second->instances.size();
+         }
+         if (n_captured > 0) {
+             GGML_LOG_DEBUG(GGML_CUDA_NAME " pool[%d]: memory freed, %d captured CUDA graphs must be captured again\n", device, n_captured);
+@@ -821,8 +820,8 @@ ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const void * first_node_
+ }
+ 
+ bool ggml_backend_cuda_context::any_cuda_graph_enabled() const {
+-    for (const auto & [key, graph] : cuda_graphs) {
+-        if (graph && graph->is_enabled()) {
++    for (const auto & kv : cuda_graphs) {
++        if (kv.second && kv.second->is_enabled()) {
+             return true;
+         }
+     }
+@@ -830,8 +829,8 @@ bool ggml_backend_cuda_context::any_cuda_graph_enabled() const {
+ }
+ 
+ bool ggml_backend_cuda_context::any_cuda_graph_has_instance() const {
+-    for (const auto & [key, graph] : cuda_graphs) {
+-        if (graph && !graph->instances.empty()) {
++    for (const auto & kv : cuda_graphs) {
++        if (kv.second && !kv.second->instances.empty()) {
+             return true;
+         }
+     }
 @@ -1788,43 +1787,42 @@ struct batched_mul_mat_traits;
  template<>
  struct batched_mul_mat_traits<GGML_TYPE_F32> {
@@ -3808,6 +3841,15 @@ index 4950b9ea7..eec5a7524 100644
                          }
  
                          is_concurrent_event_active = false;
+@@ -5402,7 +5424,7 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
+     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
+ 
+     if (graph->instances.empty()) {
+-        if (ggml_cuda_info().devices[cuda_ctx->device].cc < GGML_CUDA_CC_VOLTA) {
++        if (ggml_cuda_info().devices[cuda_ctx->device].cc < 300) {
+             if (!graph->disable_due_to_gpu_arch && ggml_cuda_graph_debug_enabled()) {
+                 GGML_LOG_DEBUG("%s: disabling CUDA graphs due to GPU architecture\n", __func__);
+             }
 @@ -5740,7 +5762,7 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
      // store {fork_idx, join_idx}
      std::vector<std::pair<int, int>> concurrent_node_ranges;
