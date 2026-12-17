@@ -17,3 +17,4 @@ output*.png
 *.swp
 *~
 sd_benchmark_*/
+exp_prune_results/
