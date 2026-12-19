@@ -90,3 +90,7 @@ Measured on **NVIDIA GeForce GT 740M (4 GB DDR3 VRAM)** using `./benchmark_sd.sh
 | **`512x512`** | **`off`** | 464.48 MB | 159.27 s/it | **76.06 s/it** | Fastest throughput at `<= 512x512` (uses assembly `cublasSgemm`) |
 | **`512x512`** | **`on`** | **431.68 MB** (-32.8 MB) | 372.96 s/it | 216.47 s/it | Prevents `O(N^2)` VRAM spikes at higher resolutions |
 | **`384x384`** | **`on`** | **247.86 MB** | 162.65 s/it | **89.64 s/it** | Fast, ultra-low VRAM footprint for rapid iteration |
+
+### 5. Optional Online Softmax Tile Pruning (`GGML_CUDA_SM30_FA_PRUNE`)
+* **Default (`0`):** Disabled (100% exact FP32 FlashAttention).
+* **Tuning (`-e GGML_CUDA_SM30_FA_PRUNE=7.0` or `10.0`):** Skips `V` tile global memory reads and accumulations when all warps in a block have `tile_max < M - threshold`. Verified at `384x384` (8 steps): `10.0` achieves **63.46 dB PSNR** (-2.1% step time), `7.0` achieves **56.59 dB PSNR** (-5.3% step time).
