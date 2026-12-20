@@ -9087,7 +9087,7 @@ index 62eb61cb6..a5af56d88 100644
 +    GGML_ABORT("lightning_indexer disabled on Kepler sm_30");
  }
 diff --git a/ggml/src/ggml-cuda/mm.cu b/ggml/src/ggml-cuda/mm.cu
-index ab739452d..c8605fd31 100644
+index ab739452d..ffc011601 100644
 --- a/ggml/src/ggml-cuda/mm.cu
 +++ b/ggml/src/ggml-cuda/mm.cu
 @@ -44,12 +44,10 @@ struct batched_mul_mat_traits;
@@ -9141,6 +9141,55 @@ index ab739452d..c8605fd31 100644
      static inline auto convert(ggml_type src_type) { return ggml_get_to_fp16_cuda(src_type); }
      static inline auto convert_nc(ggml_type src_type) { return ggml_get_to_fp16_nc_cuda(src_type); }
  };
+@@ -84,9 +78,9 @@ struct batched_mul_mat_traits<GGML_TYPE_F16> {
+ static ggml_type ggml_cuda_cublas_preferred_type(const ggml_type compute_type, const ggml_type type_dst, const int cc) {
+     switch (compute_type) {
+         case GGML_TYPE_F16:
+-            return cc == GGML_CUDA_CC_VOLTA || GGML_CUDA_CC_IS_RDNA4(cc) || GGML_CUDA_CC_IS_CDNA(cc) ? GGML_TYPE_F32 : GGML_TYPE_F16;
++            return cc < 600 || cc == GGML_CUDA_CC_VOLTA || GGML_CUDA_CC_IS_RDNA4(cc) || GGML_CUDA_CC_IS_CDNA(cc) ? GGML_TYPE_F32 : GGML_TYPE_F16;
+         case GGML_TYPE_BF16:
+-            return type_dst == GGML_TYPE_BF16 || GGML_CUDA_CC_IS_RDNA3(cc) || GGML_CUDA_CC_IS_RDNA4_M(cc) || GGML_CUDA_CC_IS_CDNA(cc) ?
++            return cc >= 600 && (type_dst == GGML_TYPE_BF16 || GGML_CUDA_CC_IS_RDNA3(cc) || GGML_CUDA_CC_IS_RDNA4_M(cc) || GGML_CUDA_CC_IS_CDNA(cc)) ?
+                 GGML_TYPE_BF16 : GGML_TYPE_F32;
+         default:
+             return GGML_TYPE_F32;
+@@ -243,7 +237,7 @@ static bool ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+                            src1_ptr, cu_data_type_b, s11,
+                     beta,   dst_ptr, cu_data_type,   ldc,
+                     cu_compute_type,
+-                    CUBLAS_GEMM_DEFAULT_TENSOR_OP));
++                    CUBLAS_GEMM_DEFAULT));
+     } else if (r2 == 1 && r3 == 1 && is_src0_cont_2 && is_src1_cont_2) {
+         // with a [0, 2, 1, 3] perm. and ne02==1 the matrix strides need to be determined from dim 3:
+         const int64_t sma = ne02 == 1 ? s03 : s02;
+@@ -259,7 +253,7 @@ static bool ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+                 beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
+                 ne12*ne13,
+                 cu_compute_type,
+-                CUBLAS_GEMM_DEFAULT_TENSOR_OP));
++                CUBLAS_GEMM_DEFAULT));
+     } else {
+         // use cublasGemmBatchedEx
+         const int64_t ne23 = ne12*ne13;
+@@ -297,7 +291,7 @@ static bool ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+                 beta,  (      void **) (ptrs_dst.get() + 0*ne23), cu_data_type,   ldc,
+                 ne23,
+                 cu_compute_type,
+-                CUBLAS_GEMM_DEFAULT_TENSOR_OP));
++                CUBLAS_GEMM_DEFAULT));
+     }
+ 
+ #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+@@ -419,6 +413,9 @@ static bool ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
+         }
+     }
+ 
++    if (ggml_cuda_info().devices[ctx.device].cc < 600) {
++        return ggml_cuda_mul_mat_cublas_impl<GGML_TYPE_F32>(ctx, src0, src1, dst);
++    }
+     switch (compute_type) {
+         case GGML_TYPE_F32:
+             return ggml_cuda_mul_mat_cublas_impl<GGML_TYPE_F32>(ctx, src0, src1, dst);
 diff --git a/ggml/src/ggml-cuda/mma.cuh b/ggml/src/ggml-cuda/mma.cuh
 index 6d285a67b..dc2d43589 100644
 --- a/ggml/src/ggml-cuda/mma.cuh

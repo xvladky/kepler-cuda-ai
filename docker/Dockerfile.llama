@@ -1,13 +1,6 @@
 # Stage 1: Build llama.cpp with CUDA 10.2 and FP32 Flash Attention for sm_30
 FROM kepler-cuda-base:10.2 AS builder
 
-RUN wget -q https://openssl.org/source/openssl-3.0.15.tar.gz -O /tmp/openssl.tar.gz && \
-    tar -xzf /tmp/openssl.tar.gz -C /tmp && \
-    cd /tmp/openssl-3.0.15 && \
-    ./Configure linux-x86_64 no-shared no-tests --prefix=/usr/local/openssl-3 --libdir=lib && \
-    make -j$(nproc) && make install_sw && \
-    rm -rf /tmp/openssl.tar.gz /tmp/openssl-3.0.15
-
 WORKDIR /src
 RUN git clone https://github.com/ggml-org/llama.cpp . && \
     git -c advice.detachedHead=false checkout e922afc6eaafefa3aafe1ef5a806643171b46841
@@ -59,4 +52,3 @@ ENV NVIDIA_VISIBLE_DEVICES=all
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 ENTRYPOINT ["llama-cli"]
-

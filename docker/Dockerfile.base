@@ -29,6 +29,18 @@ RUN wget -q https://github.com/Kitware/CMake/releases/download/v3.28.3/cmake-3.2
     && sh cmake-3.28.3-linux-x86_64.sh --prefix=/usr/local --skip-license \
     && rm cmake-3.28.3-linux-x86_64.sh
 
+# OpenSSL 3.0.15 (static) pre HTTPS podporu v llama.cpp aj stable-diffusion.cpp
+RUN wget -q https://openssl.org/source/openssl-3.0.15.tar.gz -O /tmp/openssl.tar.gz \
+    && tar -xzf /tmp/openssl.tar.gz -C /tmp \
+    && cd /tmp/openssl-3.0.15 \
+    && ./Configure linux-x86_64 no-shared no-tests --prefix=/usr/local/openssl-3 --libdir=lib \
+    && make -j$(nproc) && make install_sw \
+    && rm -rf /tmp/openssl.tar.gz /tmp/openssl-3.0.15
+
+# Predvoleny adresar a konfiguracia pre ccache (vyuzivane cez BuildKit cache mount)
+RUN mkdir -p /ccache && printf "max_size = 10.0G\n" > /ccache/ccache.conf
+
+ENV CCACHE_DIR=/ccache
 ENV CUDA_HOME=/usr/local/cuda-10.2
 ENV PATH="/usr/local/cuda-10.2/bin:${PATH}"
 ENV LD_LIBRARY_PATH=/usr/local/cuda-10.2/lib64
@@ -36,4 +48,3 @@ ENV NVIDIA_VISIBLE_DEVICES=all
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
 WORKDIR /workspace
-
