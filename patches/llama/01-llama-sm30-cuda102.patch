@@ -9087,7 +9087,7 @@ index 62eb61cb6..a5af56d88 100644
 +    GGML_ABORT("lightning_indexer disabled on Kepler sm_30");
  }
 diff --git a/ggml/src/ggml-cuda/mm.cu b/ggml/src/ggml-cuda/mm.cu
-index ab739452d..ffc011601 100644
+index ab739452d..513ae7b7c 100644
 --- a/ggml/src/ggml-cuda/mm.cu
 +++ b/ggml/src/ggml-cuda/mm.cu
 @@ -44,12 +44,10 @@ struct batched_mul_mat_traits;
@@ -9162,25 +9162,77 @@ index ab739452d..ffc011601 100644
      } else if (r2 == 1 && r3 == 1 && is_src0_cont_2 && is_src1_cont_2) {
          // with a [0, 2, 1, 3] perm. and ne02==1 the matrix strides need to be determined from dim 3:
          const int64_t sma = ne02 == 1 ? s03 : s02;
-@@ -259,7 +253,7 @@ static bool ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
-                 beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
-                 ne12*ne13,
-                 cu_compute_type,
+@@ -251,15 +245,25 @@ static bool ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+ 
+         // there is no broadcast and src0, src1 are contiguous across dims 2, 3
+         // use cublasGemmStridedBatchedEx
+-        CUBLAS_CHECK(
+-        cublasGemmStridedBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+-                ne01, ne11, ne10,
+-                alpha, src0_ptr, cu_data_type_a, s01, sma,     // strideA
+-                       src1_ptr, cu_data_type_b, s11, smb,     // strideB
+-                beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
+-                ne12*ne13,
+-                cu_compute_type,
 -                CUBLAS_GEMM_DEFAULT_TENSOR_OP));
-+                CUBLAS_GEMM_DEFAULT));
++        if (compute_type == GGML_TYPE_F32) {
++            CUBLAS_CHECK(
++            cublasSgemmStridedBatched(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    (const float *) alpha, (const float *) src0_ptr, s01, sma,
++                                           (const float *) src1_ptr, s11, smb,
++                    (const float *) beta,  (float       *)  dst_ptr, ldc, ne1*ldc,
++                    ne12*ne13));
++        } else {
++            CUBLAS_CHECK(
++            cublasGemmStridedBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    alpha, src0_ptr, cu_data_type_a, s01, sma,     // strideA
++                           src1_ptr, cu_data_type_b, s11, smb,     // strideB
++                    beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
++                    ne12*ne13,
++                    cu_compute_type,
++                    CUBLAS_GEMM_DEFAULT));
++        }
      } else {
          // use cublasGemmBatchedEx
          const int64_t ne23 = ne12*ne13;
-@@ -297,7 +291,7 @@ static bool ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
-                 beta,  (      void **) (ptrs_dst.get() + 0*ne23), cu_data_type,   ldc,
-                 ne23,
-                 cu_compute_type,
+@@ -289,15 +293,25 @@ static bool ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+ 
+         CUDA_CHECK(cudaGetLastError());
+ 
+-        CUBLAS_CHECK(
+-        cublasGemmBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+-                ne01, ne11, ne10,
+-                alpha, (const void **) (ptrs_src.get() + 0*ne23), cu_data_type_a, s01,
+-                       (const void **) (ptrs_src.get() + 1*ne23), cu_data_type_b, s11,
+-                beta,  (      void **) (ptrs_dst.get() + 0*ne23), cu_data_type,   ldc,
+-                ne23,
+-                cu_compute_type,
 -                CUBLAS_GEMM_DEFAULT_TENSOR_OP));
-+                CUBLAS_GEMM_DEFAULT));
++        if (compute_type == GGML_TYPE_F32) {
++            CUBLAS_CHECK(
++            cublasSgemmBatched(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    (const float *) alpha, (const float * const *) (ptrs_src.get() + 0*ne23), s01,
++                                           (const float * const *) (ptrs_src.get() + 1*ne23), s11,
++                    (const float *) beta,  (float       * const *) (ptrs_dst.get() + 0*ne23), ldc,
++                    ne23));
++        } else {
++            CUBLAS_CHECK(
++            cublasGemmBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    alpha, (const void **) (ptrs_src.get() + 0*ne23), cu_data_type_a, s01,
++                           (const void **) (ptrs_src.get() + 1*ne23), cu_data_type_b, s11,
++                    beta,  (      void **) (ptrs_dst.get() + 0*ne23), cu_data_type,   ldc,
++                    ne23,
++                    cu_compute_type,
++                    CUBLAS_GEMM_DEFAULT));
++        }
      }
  
  #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
-@@ -419,6 +413,9 @@ static bool ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
+@@ -419,6 +433,9 @@ static bool ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
          }
      }
  

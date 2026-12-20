@@ -5031,7 +5031,7 @@ index 09b7f02b..fedc252d 100644
          const int64_t ne00v = ne00 / VEC;
          const int64_t vec_block_num_y = (ne00v + CUDA_GET_ROWS_BLOCK_SIZE - 1) / CUDA_GET_ROWS_BLOCK_SIZE;
 diff --git a/src/ggml-cuda/ggml-cuda.cu b/src/ggml-cuda/ggml-cuda.cu
-index 931e463c..3c19093b 100644
+index 931e463c..7d34d59a 100644
 --- a/src/ggml-cuda/ggml-cuda.cu
 +++ b/src/ggml-cuda/ggml-cuda.cu
 @@ -80,7 +80,7 @@
@@ -5127,25 +5127,77 @@ index 931e463c..3c19093b 100644
      } else if (r2 == 1 && r3 == 1 && is_src0_cont_2 && is_src1_cont_2) {
          // with a [0, 2, 1, 3] perm. and ne02==1 the matrix strides need to be determined from dim 3:
          const int64_t sma = ne02 == 1 ? s03 : s02;
-@@ -2294,7 +2288,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
-                 beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
-                 ne12*ne13,
-                 cu_compute_type,
+@@ -2286,15 +2280,25 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+ 
+         // there is no broadcast and src0, src1 are contiguous across dims 2, 3
+         // use cublasGemmStridedBatchedEx
+-        CUBLAS_CHECK(
+-        cublasGemmStridedBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+-                ne01, ne11, ne10,
+-                alpha, src0_ptr, cu_data_type_a, s01, sma,     // strideA
+-                       src1_ptr, cu_data_type_b, s11, smb,     // strideB
+-                beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
+-                ne12*ne13,
+-                cu_compute_type,
 -                CUBLAS_GEMM_DEFAULT_TENSOR_OP));
-+                CUBLAS_GEMM_DEFAULT));
++        if (compute_type == GGML_TYPE_F32) {
++            CUBLAS_CHECK(
++            cublasSgemmStridedBatched(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    (const float *) alpha, (const float *) src0_ptr, s01, sma,
++                                           (const float *) src1_ptr, s11, smb,
++                    (const float *) beta,  (float       *)  dst_ptr, ldc, ne1*ldc,
++                    ne12*ne13));
++        } else {
++            CUBLAS_CHECK(
++            cublasGemmStridedBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    alpha, src0_ptr, cu_data_type_a, s01, sma,     // strideA
++                           src1_ptr, cu_data_type_b, s11, smb,     // strideB
++                    beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
++                    ne12*ne13,
++                    cu_compute_type,
++                    CUBLAS_GEMM_DEFAULT));
++        }
      } else {
          // use cublasGemmBatchedEx
          const int64_t ne23 = ne12*ne13;
-@@ -2332,7 +2326,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
-                 beta,  (      void **) (ptrs_dst.get() + 0*ne23), cu_data_type,   ldc,
-                 ne23,
-                 cu_compute_type,
+@@ -2324,15 +2328,25 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+ 
+         CUDA_CHECK(cudaGetLastError());
+ 
+-        CUBLAS_CHECK(
+-        cublasGemmBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+-                ne01, ne11, ne10,
+-                alpha, (const void **) (ptrs_src.get() + 0*ne23), cu_data_type_a, s01,
+-                       (const void **) (ptrs_src.get() + 1*ne23), cu_data_type_b, s11,
+-                beta,  (      void **) (ptrs_dst.get() + 0*ne23), cu_data_type,   ldc,
+-                ne23,
+-                cu_compute_type,
 -                CUBLAS_GEMM_DEFAULT_TENSOR_OP));
-+                CUBLAS_GEMM_DEFAULT));
++        if (compute_type == GGML_TYPE_F32) {
++            CUBLAS_CHECK(
++            cublasSgemmBatched(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    (const float *) alpha, (const float * const *) (ptrs_src.get() + 0*ne23), s01,
++                                           (const float * const *) (ptrs_src.get() + 1*ne23), s11,
++                    (const float *) beta,  (float       * const *) (ptrs_dst.get() + 0*ne23), ldc,
++                    ne23));
++        } else {
++            CUBLAS_CHECK(
++            cublasGemmBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
++                    ne01, ne11, ne10,
++                    alpha, (const void **) (ptrs_src.get() + 0*ne23), cu_data_type_a, s01,
++                           (const void **) (ptrs_src.get() + 1*ne23), cu_data_type_b, s11,
++                    beta,  (      void **) (ptrs_dst.get() + 0*ne23), cu_data_type,   ldc,
++                    ne23,
++                    cu_compute_type,
++                    CUBLAS_GEMM_DEFAULT));
++        }
      }
  
      // Convert output back to F32 if needed
-@@ -2410,6 +2404,11 @@ static void ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
+@@ -2410,6 +2424,11 @@ static void ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
          }
      }
  
@@ -5157,7 +5209,7 @@ index 931e463c..3c19093b 100644
      switch (compute_type) {
          case GGML_TYPE_F32:
              ggml_cuda_mul_mat_cublas_impl<GGML_TYPE_F32>(ctx, src0, src1, dst);
-@@ -2512,7 +2511,8 @@ static bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
+@@ -2512,7 +2531,8 @@ static bool ggml_cuda_should_fuse_mul_mat(const ggml_tensor * ffn_up,
          return false;
      }
  
@@ -5167,7 +5219,7 @@ index 931e463c..3c19093b 100644
          return false;
      }
  
-@@ -3982,7 +3982,7 @@ static bool ggml_cuda_topk_moe_group_fusion(const struct ggml_cgraph * cgraph, i
+@@ -3982,7 +4002,7 @@ static bool ggml_cuda_topk_moe_group_fusion(const struct ggml_cgraph * cgraph, i
      GGML_UNUSED_VARS(cgraph, node_idx, selection, args);
      return false;
  #else
@@ -5176,7 +5228,7 @@ index 931e463c..3c19093b 100644
      if (node_idx + n_ops > cgraph->n_nodes) {
          return false;
      }
-@@ -4072,7 +4072,7 @@ static bool ggml_cuda_topk_moe_fusion(const struct ggml_cgraph * cgraph, int nod
+@@ -4072,7 +4092,7 @@ static bool ggml_cuda_topk_moe_fusion(const struct ggml_cgraph * cgraph, int nod
          }
  
          if (ggml_cuda_topk_moe_group_fusion(cgraph, node_idx, selection, args)) {
@@ -5185,7 +5237,7 @@ index 931e463c..3c19093b 100644
              selection = nodes[node_idx - 1];
          }
  
-@@ -5561,7 +5561,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5561,7 +5581,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
  
              for (int i = 1; i <= concurrent_event->n_streams; ++i) {
                  cudaStream_t stream = cuda_ctx->stream(cuda_ctx->device, i);
@@ -5194,7 +5246,7 @@ index 931e463c..3c19093b 100644
              }
          }
      };
-@@ -5570,11 +5570,12 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5570,11 +5590,12 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
          // Only perform the graph execution if CUDA graphs are not enabled, or we are capturing the graph.
          // With the use of CUDA graphs, the execution will be performed by the graph launch.
          if (!use_cuda_graph || cuda_graph_update_required) {
@@ -5209,7 +5261,7 @@ index 931e463c..3c19093b 100644
                      should_launch_concurrent_events = should_launch_concurrent_events && event.is_valid();
                  }
              }
-@@ -5588,7 +5589,9 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5588,7 +5609,9 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                      node_to_idx[cgraph->nodes[i]] = i;
                  }
  
@@ -5220,7 +5272,7 @@ index 931e463c..3c19093b 100644
                      // Find positions of all nodes from this event in the current graph
                      std::vector<int> positions;
                      positions.reserve(event.original_order.size());
-@@ -5654,7 +5657,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -5654,7 +5677,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                              // Wait on join events of forked streams in the main stream
                              CUDA_CHECK(cudaEventRecord(concurrent_event->join_events[i - 1],
                                                         cuda_ctx->stream(cuda_ctx->device, i)));
@@ -5229,7 +5281,7 @@ index 931e463c..3c19093b 100644
                          }
  
                          is_concurrent_event_active = false;
-@@ -5763,7 +5766,7 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
+@@ -5763,7 +5786,7 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
      ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
  
      if (graph->instances.empty()) {
@@ -5238,7 +5290,7 @@ index 931e463c..3c19093b 100644
              if (!graph->disable_due_to_gpu_arch && ggml_cuda_graph_debug_enabled()) {
                  GGML_LOG_DEBUG("%s: disabling CUDA graphs due to GPU architecture\n", __func__);
              }
-@@ -6281,7 +6284,9 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -6281,7 +6304,9 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
      // store {fork_idx, join_idx}
      std::vector<std::pair<int, int>> concurrent_node_ranges;
  
@@ -5249,7 +5301,7 @@ index 931e463c..3c19093b 100644
          if (count >= min_fan_out && count <= max_fan_out) {
              const int root_node_idx = node_indices[root_node];
  
-@@ -6292,7 +6297,9 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -6292,7 +6317,9 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
              }
  
              bool is_part_of_event = false;
