@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 98ec75f..b8c14eb 100644
+index 521562a..7026e1e 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -374,8 +374,8 @@ if (SD_CUDA)
+@@ -419,8 +419,8 @@ if (SD_CUDA)
          endif()
          enable_language(CUDA)
          set_target_properties(${SD_LIB} PROPERTIES
@@ -14,23 +14,32 @@ index 98ec75f..b8c14eb 100644
          if (SD_CUDA_CUTLASS_PATH)
              target_sources(${SD_LIB} PRIVATE src/core/cuda/cute_attention.cu src/core/cuda/i8_projection.cu src/core/cuda/i8_gated_residual.cu src/core/cuda/i8_gemm.cu src/core/cuda/bf16_gemm.cu)
 diff --git a/src/core/cuda/CMakeLists.txt b/src/core/cuda/CMakeLists.txt
-index e2dd3f9..fd07c0a 100644
+index c40095b..3c1c562 100644
 --- a/src/core/cuda/CMakeLists.txt
 +++ b/src/core/cuda/CMakeLists.txt
-@@ -38,7 +38,7 @@ if(SD_CUDA)
+@@ -18,7 +18,7 @@ function(sd_cuda_sources VENDOR LANGUAGE)
+     target_include_directories(${TARGET} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+     target_link_libraries(${TARGET} PRIVATE ggml)
+     set_target_properties(${TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+-    target_compile_features(${TARGET} PRIVATE cxx_std_17)
++    target_compile_features(${TARGET} PRIVATE cxx_std_14)
+     target_link_libraries(${SD_LIB} PRIVATE ${TARGET})
+     set(SD_CUDA_TARGET ${TARGET} PARENT_SCOPE)
+     set(SD_CUDA_SOURCES ${SOURCES} PARENT_SCOPE)
+@@ -49,7 +49,7 @@ if(SD_CUDA)
          set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/registration_cuda.cu" APPEND PROPERTY COMPILE_DEFINITIONS SD_CUDA_CUTE_ATTENTION)
          set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/int8_cuda.cu" APPEND PROPERTY INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/core/cuda")
      endif()
 -    set_target_properties(${SD_CUDA_TARGET} PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
 +    set_target_properties(${SD_CUDA_TARGET} PROPERTIES CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED OFF)
-     target_link_libraries(${SD_CUDA_TARGET} PRIVATE CUDA::cudart CUDA::cublas)
-     target_link_libraries(${SD_LIB} PRIVATE CUDA::cudart CUDA::cublas)
+     target_link_libraries(${SD_CUDA_TARGET} PRIVATE CUDA::cudart CUDA::cublas CUDA::cublasLt)
+     target_link_libraries(${SD_LIB} PRIVATE CUDA::cudart CUDA::cublas CUDA::cublasLt)
  endif()
 diff --git a/src/core/ggml_extend.cpp b/src/core/ggml_extend.cpp
-index 52d9cfc..116661b 100644
+index 93063fb..9802dd5 100644
 --- a/src/core/ggml_extend.cpp
 +++ b/src/core/ggml_extend.cpp
-@@ -658,20 +658,34 @@ ggml_tensor* ggml_ext_attention_ext(GGMLRunnerContext* runner_ctx,
+@@ -796,20 +796,34 @@ ggml_tensor* ggml_ext_attention_ext(GGMLRunnerContext* runner_ctx,
              k_in = ggml_pad(ctx, k_in, static_cast<int>(64 - d_head), 0, 0, 0);
              v_in = ggml_pad(ctx, v_in, static_cast<int>(64 - d_head), 0, 0, 0);
          }

@@ -1,8 +1,8 @@
 diff --git a/src/ggml-cuda/CMakeLists.txt b/src/ggml-cuda/CMakeLists.txt
-index 211a8dac7..54209be21 100644
+index 2d9ca87b..bb091796 100644
 --- a/src/ggml-cuda/CMakeLists.txt
 +++ b/src/ggml-cuda/CMakeLists.txt
-@@ -116,17 +116,17 @@ if (CUDAToolkit_FOUND)
+@@ -115,18 +115,12 @@ if (CUDAToolkit_FOUND)
      list(APPEND GGML_HEADERS_CUDA "../../include/ggml-cuda.h")
  
      file(GLOB   GGML_SOURCES_CUDA "*.cu")
@@ -10,24 +10,15 @@ index 211a8dac7..54209be21 100644
 -    list(APPEND GGML_SOURCES_CUDA ${SRCS})
 -    file(GLOB   SRCS "template-instances/fattn-mma*.cu")
 -    list(APPEND GGML_SOURCES_CUDA ${SRCS})
--    file(GLOB   SRCS "template-instances/mmq*.cu")
--    list(APPEND GGML_SOURCES_CUDA ${SRCS})
--    file(GLOB   SRCS "template-instances/mmf*.cu")
--    list(APPEND GGML_SOURCES_CUDA ${SRCS})
--
++    list(FILTER GGML_SOURCES_CUDA EXCLUDE REGEX "fattn-.*\\.cu$")
+     file(GLOB   SRCS "template-instances/mmq*.cu")
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+     file(GLOB   SRCS "template-instances/mmf*.cu")
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+ 
 -    ggml_cuda_fattn_vec_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
 -    list(APPEND GGML_SOURCES_CUDA ${SRCS})
-+#    file(GLOB   SRCS "template-instances/fattn-tile*.cu")
-+#    list(APPEND GGML_SOURCES_CUDA ${SRCS})
-+#    file(GLOB   SRCS "template-instances/fattn-mma*.cu")
-+#    list(APPEND GGML_SOURCES_CUDA ${SRCS})
-+#    file(GLOB   SRCS "template-instances/mmq*.cu")
-+#    list(APPEND GGML_SOURCES_CUDA ${SRCS})
-+#    file(GLOB   SRCS "template-instances/mmf*.cu")
-+#    list(APPEND GGML_SOURCES_CUDA ${SRCS})
-+
-+#    ggml_cuda_fattn_vec_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
-+#    list(APPEND GGML_SOURCES_CUDA ${SRCS})
- 
+-
      ggml_add_backend_library(ggml-cuda
                               ${GGML_HEADERS_CUDA}
+                              ${GGML_SOURCES_CUDA}

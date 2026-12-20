@@ -3,7 +3,7 @@ FROM kepler-cuda-base:10.2 AS builder
 
 WORKDIR /src
 RUN git clone --recursive https://github.com/leejet/stable-diffusion.cpp . && \
-    git -c advice.detachedHead=false checkout 0f8a467 && \
+    git -c advice.detachedHead=false checkout da36a8e && \
     git submodule update --init --recursive
 
 COPY patches/sd/ /patches/
@@ -15,7 +15,7 @@ RUN mkdir -p build && cd build && \
     cmake .. \
       -DSD_CUDA=ON -DSD_USE_UPSTREAM_GGML=ON -DSD_WEBP=OFF -DSD_WEBM=OFF \
       -DGGML_CUDA_F16=OFF \
-      -DGGML_CUDA_GRAPHS=OFF \
+      -DGGML_CUDA_GRAPHS=OFF -DGGML_CCACHE=OFF \
       -DCMAKE_CUDA_STANDARD=14 \
       -DCMAKE_CUDA_STANDARD_REQUIRED=OFF \
       -DCMAKE_CUDA_ARCHITECTURES=30 \
