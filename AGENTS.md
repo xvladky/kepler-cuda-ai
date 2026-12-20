@@ -18,11 +18,11 @@ When modifying kernels, patches, or build configurations, strictly respect these
 
 This repository does not host full upstream source trees; it applies curated patches during Docker builds:
 
-* `patches/llama/` - Patches for `llama.cpp` (pinned commit `9fba51d2c`):
-  * `01-llama-sm30-cuda102.patch`: C++14 backports, `nv_bfloat16` emulation in `vendors/cuda.h`, `cublasSgemm` redirections, and safe stubs for unsupported kernels (`allreduce`, `mmq`, `mmf`, `gated-delta-net-mma`, `lightning-indexer`, `fattn-tile`).
+* `patches/llama/` - Patches for `llama.cpp` (pinned commit `e922afc6e`):
+  * `01-llama-sm30-cuda102.patch`: C++14 backports, `nv_bfloat16` emulation in `vendors/cuda.h`, `cublasSgemm` redirections, and safe stubs for unsupported kernels (`allreduce`, `mmq`, `mmq-few`, `mmf`, `gated-delta-net-mma`, `lightning-indexer`, `fattn-tile`).
   * `02-llama-sm30-fattn-fp32.patch`: Custom warp-shuffle FP32 FlashAttention kernel in `ggml/src/ggml-cuda/fattn.cu` (`16x129` tiled kernel with `float4`/`half2` loads and `__syncthreads_or` causal tile skipping for `D <= 128`, plus a barrier-free register path up to `D <= 256`).
   * `03-cmake-exclude-legacy-fattn.patch`: Excludes `template-instances/*.cu` files from `CMakeLists.txt` to speed up compilation and reduce binary size.
-* `patches/sd/` - Patches for `stable-diffusion.cpp` (pinned commit `0f8a467`, submodule `ggml` at `d803c238`):
+* `patches/sd/` - Patches for `stable-diffusion.cpp` (pinned commit `da36a8e`, submodule `ggml` at `9bad7ce3`):
   * `01-sd-f32-attention-cuda14.patch`: Sets `CUDA_STANDARD 14` and modifies `ggml_ext_attention_ext` in `src/core/ggml_extend.cpp` to keep K/V tensors in **FP32** when `!sd_backend_supports_cuda_mma(backend) && !sd_backend_is_cpu(backend)` to prevent FP16 overflows in DiT models.
   * `02-ggml-cuda-sm30-fattn-fp32.patch`: C++14 backports and `ggml-cuda/fattn.cu` FP32 FlashAttention kernel for the embedded `ggml` submodule.
   * `03-cmake-exclude-legacy-fattn.patch`: Excludes `template-instances/*.cu` from `src/ggml-cuda/CMakeLists.txt`.
@@ -34,7 +34,7 @@ This repository does not host full upstream source trees; it applies curated pat
 
 * **Preserve 4D Tensor Striding:** Any modifications to `fattn.cu` must compute memory addresses using explicit byte strides (`nb0 .. nb3`) rather than assuming contiguous tensors. DiT models (Qwen-Image 2.1) pass non-contiguous sliced views.
 * **Keep `llama.cpp` & `stable-diffusion.cpp` Kernels Synced:** The FP32 FlashAttention implementation in `patches/llama/02-llama-sm30-fattn-fp32.patch` and `patches/sd/02-ggml-cuda-sm30-fattn-fp32.patch` must remain functionally identical.
-* **Verify Patch Application:** When editing `.patch` files directly or regenerating them, ensure `git apply --check` passes cleanly against the pinned upstream commits (`9fba51d2c` for `llama.cpp`, `d803c238` for `sd`'s `ggml` submodule).
+* **Verify Patch Application:** When editing `.patch` files directly or regenerating them, ensure `git apply --check` passes cleanly against the pinned upstream commits (`e922afc6e` for `llama.cpp`, `9bad7ce3` for `sd`'s `ggml` submodule).
 
 ## 4. Build & Verification Commands
 

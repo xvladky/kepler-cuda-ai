@@ -10,7 +10,7 @@ Upstream GGML FlashAttention kernels rely on hardware features introduced in Vol
 * **Tensor Cores (`mma.sync`):** Absent on Kepler. All matrix operations execute on standard FP32 CUDA cores (SIMT).
 * **Native Half-Precision ALUs:** `sm_30` lacks native FP16 arithmetic (`__hadd2`, `__hfma2`). Emulating FP16 math in software is slower than native FP32 execution and risks exponent overflow (`±65504`) in modern DiT models.
 * **Shared Memory & Bank Width:** Each Kepler SMX provides **48 KB** of shared memory organized into **32 banks** (configurable to 4-byte or 8-byte mode). Unpadded power-of-two strides (such as `128` floats) cause severe 32-way bank conflicts during warp-strided access.
-* **Register File Pressure:** GK208 (`sm_30`) enforces strict per-thread register limits for maintaining active warp occupancy across its 192 CUDA cores per SMX.
+* **Register File Pressure:** GK107 (`sm_30`) enforces strict per-thread register limits for maintaining active warp occupancy across its 192 CUDA cores per SMX.
 
 ---
 

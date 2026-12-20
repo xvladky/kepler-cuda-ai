@@ -24,3 +24,16 @@ CUDA 10.2 (`nvcc` with `g++-7`) supports up to `-std=c++14` in device code, wher
 
 ### 3. Build Infrastructure (`Docker`)
 * **Base image (`kepler-cuda-base:10.2`)**: Pre-builds static **OpenSSL 3.0.15** (`/usr/local/openssl-3`) and configures `/ccache` once, avoiding redundant rebuilds across `kepler-llama:fa` and `kepler-sd:fa`.
+
+## Sparse MoE Offloading & Verified Benchmarks (`e922afc6e`)
+
+Using `-ngl 99 -ot ".ffn_.*_exps.=CPU"`, large Sparse MoE models (~13 GiB) keep Attention, KV cache, and routing layers inside the 4 GB GT 740M VRAM (~1.1–1.4 GiB used) while executing routed experts directly from 16 GB dual-channel DDR3 system RAM:
+
+| Model | Size | Offload & Flags | `pp512` | `pp2048` | `tg64` |
+| :--- | :--- | :--- | ---: | ---: | ---: |
+| **`Qwen3-4B-Instruct-2507` (`Q4_K_M`)** | 2.32 GiB | Full GPU (`-ngl 99 -fa 0`) | **29.47 t/s** | **25.99 t/s** | 1.88 t/s |
+| **`Qwen3-4B-Instruct-2507` (`Q4_K_M`)** | 2.32 GiB | Full GPU (`-ngl 99 -fa 1`) | 17.82 t/s | 7.82 t/s | **1.98 t/s** |
+| **`Qwen3-Coder-30B-A3B-1M` (`UD-Q3_K_XL`)** | 12.88 GiB | GPU Attn + CPU Exps (`-fa 0`) | **12.15 t/s** | **11.70 t/s** | 3.78 t/s |
+| **`Qwen3-Coder-30B-A3B-1M` (`UD-Q3_K_XL`)** | 12.88 GiB | GPU Attn + CPU Exps (`-fa 1`) | 8.95 t/s | 4.88 t/s | **4.43 t/s** |
+
+* **Tuning Tip for `Qwen3-Coder-30B-A3B`:** Adding `--override-kv qwen3moe.expert_used_count=int:4` reduces active experts per token from 8 to 4, further boosting generation throughput while keeping ~2.6 GiB of VRAM free for 16K–24K context windows.

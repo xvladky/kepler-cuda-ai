@@ -49,7 +49,7 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 
 > **Diffusion Takeaway:** At moderate resolutions (`<= 512x512`), `FA OFF` leverages NVIDIA's assembly `cublasSgemm` for maximum speed (`76.1 s/it`), whereas `FP32 FA ON` trades throughput for linear $O(N)$ attention memory (`431.7 MB` vs. `464.5 MB` compute buffer; total `nvidia-smi` allocation stays within **~3.1–3.45 GiB / 4039 MiB**), preventing out-of-memory crashes at higher resolutions or multi-reference workloads.
 
-### 2. LLM Inference (`llama-bench` — `9fba51d2c`)
+### 2. LLM Inference (`llama-bench` — `e922afc6e`)
 
 #### A. Full GPU Offload (`Qwen3.5-4B-Q4_K_M`, 2.54 GiB, `-ngl 99`): FlashAttention OFF vs. ON
 
@@ -68,11 +68,12 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 | **Qwen3.5-4B (`Q6_K`)** | 3.27 GiB | Hybrid GPU (`-ngl 24`) | **27.76 t/s** | 1.63 t/s |
 | **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | CPU Only (`-ngl 0`) | 10.67 t/s | **4.25 t/s** |
 | **Qwen3-8B (`Q4_K_M`)** | 4.68 GiB | Hybrid GPU (`-ngl 20`) | **10.70 t/s** | 1.39 t/s |
-
 | **Qwen3-4B (`Q4_K_M`)** | 2.32 GiB | CPU Only (`-ngl 0 -t 4`) | 14.56 t/s | **7.55 t/s** |
 | **Qwen3-4B (`Q4_K_M`)** | 2.32 GiB | Full GPU (`-ngl 99 -fa 0`) | **29.34 t/s** | 1.68 t/s |
+| **Qwen3-Coder-30B-A3B (`UD-Q3_K_XL`)** | 12.88 GiB | GPU Attn + CPU Exps (`-ot ".ffn_.*_exps.=CPU" -fa 0`) | **12.15 t/s** | 3.78 t/s |
+| **Qwen3-Coder-30B-A3B (`UD-Q3_K_XL`)** | 12.88 GiB | GPU Attn + CPU Exps (`-ot ".ffn_.*_exps.=CPU" -fa 1`) | 8.95 t/s | **4.43 t/s** |
 
-> **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions (even with CUDA 10.2 CUDA Graphs active), adding heavy software K-quant dequantization overhead per token at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impossible on legacy CPUs.
+> **Hardware Takeaway:** Even on the 128-bit DDR3 variant of the GT 740M (~28.8 GB/s, PCIe 3.0), single-token autoregressive generation (`tg`) remains faster on dual-channel DDR3 system RAM (Intel Core i7-3632QM) because Kepler `sm_30` lacks hardware `DP4A` integer dot-product instructions (even with CUDA 10.2 CUDA Graphs active), adding heavy software K-quant dequantization overhead per token at batch size 1. However, for **compute-bound workloads**—such as **DiT image diffusion (`sd-cli`)** and long-context prefill without OOM—the 384 CUDA cores paired with native `sm_30` FlashAttention enable tasks that would otherwise be impossible on legacy CPUs—and for Sparse MoE models (`30B-A3B`), keeping Attention/KV cache in VRAM while streaming routed experts from system RAM achieves **4.43 t/s** decode.
 
 ---
 
@@ -85,16 +86,17 @@ Tested on **Ubuntu 26.04** on an **Acer Aspire V3-771G** equipped with an **NVID
 ├── benchmark.sh              # Reproducible benchmark suite for llama-bench & VRAM tracking
 ├── benchmark_sd.sh           # Reproducible diffusion benchmark suite for Qwen-Image 2.1 Turbo
 ├── docker/
-│   ├── Dockerfile.base       # Ubuntu 18.04 + GCC 7/9 + CUDA 10.2 + CMake 3.28 builder image
-│   ├── Dockerfile.llama      # Minimal runtime image for llama-cli, llama-bench & llama-server (with OpenSSL)
-│   └── Dockerfile.sd         # Minimal runtime image for sd-cli
+│   ├── Dockerfile.base       # Ubuntu 18.04 + GCC 7/9 + CUDA 10.2 + CMake 3.28 + OpenSSL 3.0.15 + ccache builder image
+│   ├── Dockerfile.llama      # Minimal runtime image for llama-cli, llama-bench & llama-server (llama-cli, llama-bench & llama-server)
+│   └── Dockerfile.sd         # Minimal runtime image for sd-cli & sd-server
 ├── docs/
+│   ├── CUDA102_PORTING_NOTES.md # C++17->C++14 backports, CUDA 10.2 API shims & MoE benchmarks
 │   ├── KERNEL_ARCHITECTURE.md # Deep-dive into sm_30 FP32 FlashAttention tiling & register dispatch
 │   ├── SD_TUNING_KEPLER.md   # Tuning guide & FA trade-offs for DiT models on 4 GB sm_30 GPUs
 │   └── TROUBLESHOOTING.md    # Fixing NVRM: Xid 8 GPU watchdog timeouts & Optimus isolation
 └── patches/
-    ├── llama/                # llama.cpp (9fba51d2c) sm_30 CUDA 10.2 & FP32 FlashAttention patches
-    └── sd/                   # stable-diffusion.cpp (0f8a467) & ggml-cuda FP32 FlashAttention patches
+    ├── llama/                # llama.cpp (e922afc6e) sm_30 CUDA 10.2 & FP32 FlashAttention patches
+    └── sd/                   # stable-diffusion.cpp (da36a8e) & ggml-cuda FP32 FlashAttention patches
 ```
 
 ---
@@ -173,6 +175,20 @@ docker run --rm -d --runtime=nvidia \
   -ngl 99 \
   -c 8192 \
   -fa on
+```
+
+#### Sparse MoE Offloading (`llama-server` with 30B-A3B Models)
+```bash
+docker run --rm -d --runtime=nvidia \
+  -p 8080:8080 \
+  -v /path/to/models:/models \
+  --entrypoint llama-server \
+  kepler-llama:fa \
+  -m /models/Qwen3-Coder-30B-A3B-Instruct-1M-UD-Q3_K_XL.gguf \
+  --host 0.0.0.0 --port 8080 \
+  -ngl 99 -ot ".ffn_.*_exps.=CPU" \
+  --override-kv qwen3moe.expert_used_count=int:4 \
+  --cache-reuse 256 -fa on -c 16384 -t 4
 ```
 
 #### HTTPS / TLS Mode (`llama-server` with OpenSSL)
