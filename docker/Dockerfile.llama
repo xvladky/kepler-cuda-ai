@@ -1,21 +1,21 @@
 # Stage 1: Build llama.cpp with CUDA 10.2 and FP32 Flash Attention for sm_30
 FROM kepler-cuda-base:10.2 AS builder
 
-WORKDIR /src
-RUN git clone https://github.com/ggml-org/llama.cpp . && \
-    git -c advice.detachedHead=false checkout 9fba51d2c
-
-COPY patches/llama/ /patches/
-RUN git apply --whitespace=nowarn /patches/01-llama-sm30-cuda102.patch && \
-    git apply --whitespace=nowarn /patches/02-llama-sm30-fattn-fp32.patch && \
-    git apply --whitespace=nowarn /patches/03-cmake-exclude-legacy-fattn.patch
-
 RUN wget -q https://openssl.org/source/openssl-3.0.15.tar.gz -O /tmp/openssl.tar.gz && \
     tar -xzf /tmp/openssl.tar.gz -C /tmp && \
     cd /tmp/openssl-3.0.15 && \
     ./Configure linux-x86_64 no-shared no-tests --prefix=/usr/local/openssl-3 --libdir=lib && \
     make -j$(nproc) && make install_sw && \
     rm -rf /tmp/openssl.tar.gz /tmp/openssl-3.0.15
+
+WORKDIR /src
+RUN git clone https://github.com/ggml-org/llama.cpp . && \
+    git -c advice.detachedHead=false checkout e922afc6eaafefa3aafe1ef5a806643171b46841
+
+COPY patches/llama/ /patches/
+RUN git apply --whitespace=nowarn /patches/01-llama-sm30-cuda102.patch && \
+    git apply --whitespace=nowarn /patches/02-llama-sm30-fattn-fp32.patch && \
+    git apply --whitespace=nowarn /patches/03-cmake-exclude-legacy-fattn.patch
 
 RUN mkdir -p build && cd build && \
     cmake .. \
