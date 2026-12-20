@@ -208,6 +208,7 @@ docker run --rm -d --runtime=nvidia \
   * **`sd-cli` (Diffusion / DiT):** Use `--flash-attn diffusion=off` for maximum speed at `<= 512x512` (leveraging assembly `cublasSgemm`), and `--flash-attn diffusion=on` at higher resolutions or multi-reference setups to maintain `O(N)` VRAM usage (see [`docs/SD_TUNING_KEPLER.md`](docs/SD_TUNING_KEPLER.md)).
   * **`llama.cpp`:** Use `-fa on` when maximizing context length (`-c 4096+`) within 4 GB VRAM; use `-fa off` for maximum prompt-processing throughput on shorter contexts. For pure CPU inference on 4-core Ivy Bridge CPUs (like the i7-3632QM), pinning `-t 4` (physical cores) typically outperforms 8-thread Hyper-Threading on memory-bound token generation.
 * **Supported Image Formats (`sd-cli`):** WebP and WebM support is disabled at compile time (`-DSD_WEBP=OFF -DSD_WEBM=OFF`); use standard **PNG** or **JPEG** inputs.
+* **Upstream Snapshot Compatibility (`e922afc6e` / `da36a8e`):** C++17-to-C++14 device code backports, CUDA 10.2 API shims, and FP32 `cublasSgemm` fallbacks for `sm_30` are documented in [`docs/CUDA102_PORTING_NOTES.md`](docs/CUDA102_PORTING_NOTES.md).
 
 ---
 
